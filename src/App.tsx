@@ -25,7 +25,7 @@ import { VrmStage } from './components/VrmStage';
 import { ApiSettingsModal } from './components/ApiSettingsModal';
 import { useMediaQuery } from './hooks/useMediaQuery';
 import { aiEngine } from './lib/localAiEngine';
-import { QUICK_PROMPTS } from './lib/hutaoPersona';
+import { detectRequestedGesture, QUICK_PROMPTS } from './lib/hutaoPersona';
 import type {
   AIProviderSettings,
   AIStatus,
@@ -54,6 +54,16 @@ const ACTION_BUTTONS: { id: HuTaoGesture; label: string; emoji: string; emo: HuT
   { id: 'spooky', label: 'Boo!', emoji: '👻', emo: 'playful' },
   { id: 'bow', label: 'Bow', emoji: '🙇‍♀️', emo: 'happy' },
   { id: 'shrug', label: 'Shrug', emoji: '🤷‍♀️', emo: 'playful' },
+];
+
+const MORE_ACTION_BUTTONS: { id: HuTaoGesture; label: string; emoji: string; emo: HuTaoEmotion }[] = [
+  { id: 'cheer', label: 'Cheer', emoji: '🎉', emo: 'happy' },
+  { id: 'bashful', label: 'Bashful', emoji: '🙈', emo: 'playful' },
+  { id: 'catwalk', label: 'Catwalk', emoji: '💃', emo: 'playful' },
+  { id: 'walk', label: 'Walk', emoji: '🚶‍♀️', emo: 'neutral' },
+  { id: 'wave-dance', label: 'Wave Dance', emoji: '🌊', emo: 'happy' },
+  { id: 'samba', label: 'Samba', emoji: '🪇', emo: 'happy' },
+  { id: 'idle', label: 'Rest', emoji: '🌙', emo: 'neutral' },
 ];
 
 /** Mobile portrait sheet snap ratios (stage / chat) — animated via flex-grow */
@@ -111,6 +121,7 @@ export default function App() {
   // Mobile responsive UI state (`mobile-responsiveness` skill: drawer & touch swipe sheet)
   const [mobileSheetMode, setMobileSheetMode] = useState<MobileSheetMode>('split');
   const [showMobileStageMenu, setShowMobileStageMenu] = useState(false);
+  const [showMoreMoves, setShowMoreMoves] = useState(false);
   const [touchStartY, setTouchStartY] = useState<number | null>(null);
   const [touchEndY, setTouchEndY] = useState<number | null>(null);
 
@@ -135,6 +146,15 @@ export default function App() {
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
+
+  useEffect(() => {
+    if (!showMoreMoves) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setShowMoreMoves(false);
+    };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [showMoreMoves]);
 
   const triggerGesture = useCallback((nextGesture: HuTaoGesture, nextEmotion?: HuTaoEmotion) => {
     if (nextEmotion) setEmotion(nextEmotion);
@@ -173,6 +193,7 @@ export default function App() {
     async (rawText: string) => {
       const trimmed = rawText.trim();
       if (!trimmed || isGenerating) return;
+      const requestedGesture = detectRequestedGesture(trimmed);
 
       // If user sends a message while in minimal stage-peek mode on mobile, expand to split view so they see Hu Tao + reply!
       if (!isDesktop && mobileSheetMode === 'peek') {
@@ -223,7 +244,7 @@ export default function App() {
                   ...m,
                   content: result.finalText,
                   emotion: result.emotion,
-                  gesture: result.gesture,
+                  gesture: requestedGesture ?? result.gesture,
                   providerUsed: result.providerLabel,
                   streaming: false,
                 }
@@ -231,7 +252,7 @@ export default function App() {
           )
         );
 
-        triggerGesture(result.gesture, result.emotion);
+        triggerGesture(requestedGesture ?? result.gesture, result.emotion);
         pulseTalking(900);
 
         if (result.missingKeyPrompt) {
@@ -581,21 +602,94 @@ export default function App() {
             <div className="safe-x pointer-events-none absolute bottom-2.5 left-0 right-0 z-10 flex flex-col gap-2 sm:bottom-3">
               {/* Row 1: Motion Choreography Triggers */}
               <div className="flex items-center justify-between gap-2">
-                <div className="glass no-scrollbar pointer-events-auto flex items-center gap-0.5 overflow-x-auto rounded-2xl p-1">
-                  <span className="mr-0.5 hidden shrink-0 items-center gap-1.5 rounded-xl bg-gradient-to-r from-rose-600/25 to-amber-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200 sm:inline-flex">
-                    <Music className="h-3.5 w-3.5" /> Moves
-                  </span>
-                  {ACTION_BUTTONS.map((act) => (
+                <div className="relative min-w-0 flex-1">
+                  <div className="glass pointer-events-auto flex min-w-0 items-center gap-0.5 overflow-hidden rounded-2xl p-1">
+                    <span className="mr-0.5 hidden shrink-0 items-center gap-1.5 rounded-xl bg-gradient-to-r from-rose-600/25 to-amber-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200 sm:inline-flex">
+                      <Music className="h-3.5 w-3.5" /> Moves
+                    </span>
+                    <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
+                      {ACTION_BUTTONS.map((act) => (
+                        <button
+                          key={act.id}
+                          type="button"
+                          title={`Play ${act.label} motion`}
+                          onClick={() => {
+                            triggerGesture(act.id, act.emo);
+                            setShowMoreMoves(false);
+                          }}
+                          className="flex min-h-[34px] shrink-0 items-center gap-1 rounded-xl px-2.5 py-1 text-xs font-medium text-stone-200 transition hover:bg-rose-500/25 hover:text-amber-100 active:scale-95 sm:min-h-[32px]"
+                        >
+                          <span>{act.emoji}</span>
+                          <span>{act.label}</span>
+                        </button>
+                      ))}
+                    </div>
                     <button
-                      key={act.id}
                       type="button"
-                      onClick={() => triggerGesture(act.id, act.emo)}
-                      className="flex min-h-[34px] shrink-0 items-center gap-1 rounded-xl px-2.5 py-1 text-xs font-medium text-stone-200 transition hover:bg-rose-500/25 hover:text-amber-100 active:scale-95 sm:min-h-[32px]"
+                      onClick={() => setShowMoreMoves((visible) => !visible)}
+                      aria-label={showMoreMoves ? 'Hide more motions' : 'Show more motions'}
+                      aria-expanded={showMoreMoves}
+                      aria-controls="more-hutao-moves"
+                      title="More Hu Tao motions"
+                      className={`flex min-h-[34px] shrink-0 items-center gap-1 rounded-xl px-2.5 py-1 text-xs font-semibold transition active:scale-95 sm:min-h-[32px] ${
+                        showMoreMoves
+                          ? 'bg-amber-500/20 text-amber-200'
+                          : 'text-stone-200 hover:bg-rose-500/25 hover:text-amber-100'
+                      }`}
                     >
-                      <span>{act.emoji}</span>
-                      <span>{act.label}</span>
+                      <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+                      <span>More</span>
+                      {showMoreMoves ? (
+                        <ChevronUp className="h-3.5 w-3.5" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      )}
                     </button>
-                  ))}
+                  </div>
+
+                  {showMoreMoves && (
+                    <div
+                      id="more-hutao-moves"
+                      className="glass pointer-events-auto absolute bottom-full left-0 z-30 mb-2 w-[min(100%,27rem)] rounded-2xl p-3 shadow-2xl"
+                      role="group"
+                      aria-label="More Hu Tao motions"
+                    >
+                      <div className="mb-2.5 flex items-start justify-between gap-2 px-1">
+                        <div>
+                          <p className="text-xs font-semibold text-amber-100">More motions</p>
+                          <p className="mt-0.5 text-[10px] text-stone-400">
+                            Choose a move for Hu Tao to perform.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setShowMoreMoves(false)}
+                          aria-label="Close more motions"
+                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-stone-400 transition hover:bg-white/10 hover:text-white"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                        {MORE_ACTION_BUTTONS.map((act) => (
+                          <button
+                            key={act.id}
+                            type="button"
+                            onClick={() => {
+                              triggerGesture(act.id, act.emo);
+                              setShowMoreMoves(false);
+                            }}
+                            className="flex min-h-[42px] items-center gap-2 rounded-xl border border-white/[0.07] bg-white/[0.035] px-2.5 py-2 text-left text-xs font-medium text-stone-200 transition hover:border-amber-400/30 hover:bg-rose-500/15 hover:text-amber-100 active:scale-[0.98]"
+                          >
+                            <span className="text-base" aria-hidden>
+                              {act.emoji}
+                            </span>
+                            <span>{act.label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Desktop Stage Height Fine-Tuner */}
