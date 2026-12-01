@@ -136,6 +136,12 @@ const GESTURE_DURATIONS: Record<HuTaoGesture, number> = {
   twirl: 2.3,
   dance: 4.0,
   shrug: 2.1,
+  cheer: 2.8,
+  bashful: 3.4,
+  catwalk: 5.2,
+  walk: 4.2,
+  'wave-dance': 5.4,
+  samba: 5.8,
 };
 
 // Base stage elevation so Hu Tao stands clearly elevated on a glowing ritual dais above the bottom UI bar
@@ -1164,6 +1170,177 @@ export function VrmStage({
 
             headRz += sideBeat * 0.13 * env;
             headRx -= (0.5 - bounce) * 0.1 * env;
+          } else if (gType === 'cheer') {
+            // A buoyant two-arm celebration, with small heel-bounces instead of a high jump.
+            const cheerBeat = Math.sin(gElapsed * 8.2);
+            const bounce = Math.abs(Math.sin(gElapsed * 5.4));
+            hipsOffsetY += (bounce * 0.032 - 0.006) * env;
+            hipsOffsetX += cheerBeat * 0.018 * env;
+            spineRx -= 0.045 * env;
+            chestRy += cheerBeat * 0.035 * env;
+            headRx += 0.06 * env;
+            headRz += Math.sin(gElapsed * 5) * 0.035 * env;
+
+            lShoulderZ -= 0.07 * env;
+            rShoulderZ += 0.07 * env;
+            lUpperRx = THREE.MathUtils.lerp(lUpperRx, 0.58, env);
+            rUpperRx = THREE.MathUtils.lerp(rUpperRx, 0.58, env);
+            lUpperRy = THREE.MathUtils.lerp(lUpperRy, -0.24, env);
+            rUpperRy = THREE.MathUtils.lerp(rUpperRy, 0.24, env);
+            lUpperRz = THREE.MathUtils.lerp(lUpperRz, -0.2 + cheerBeat * 0.05, env);
+            rUpperRz = THREE.MathUtils.lerp(rUpperRz, 0.2 + cheerBeat * 0.05, env);
+            lLowerRy = THREE.MathUtils.lerp(lLowerRy, -0.62, env);
+            rLowerRy = THREE.MathUtils.lerp(rLowerRy, 0.62, env);
+            lLowerRz = THREE.MathUtils.lerp(lLowerRz, -0.48, env);
+            rLowerRz = THREE.MathUtils.lerp(rLowerRz, 0.48, env);
+            lHandRz = -0.12 * env;
+            rHandRz = 0.12 * env;
+            lUpLegRx = THREE.MathUtils.lerp(lUpLegRx, 0.1 + bounce * 0.08, env);
+            rUpLegRx = THREE.MathUtils.lerp(rUpLegRx, 0.1 + bounce * 0.08, env);
+          } else if (gType === 'bashful') {
+            // Shy shoulder tuck: one hand near her cheek, the other gathered over her chest.
+            const shySway = Math.sin(gElapsed * 3.4);
+            const shyFlutter = Math.sin(gElapsed * 7.2);
+            hipsOffsetX += shySway * 0.028 * env;
+            hipsRz += shySway * 0.035 * env;
+            spineRz -= shySway * 0.025 * env;
+            chestRx += 0.025 * env;
+            headRx -= 0.11 * env;
+            headRy += 0.12 * env;
+            headRz -= (0.15 + shyFlutter * 0.025) * env;
+
+            rUpperRx = THREE.MathUtils.lerp(rUpperRx, 0.5, env);
+            rUpperRy = THREE.MathUtils.lerp(rUpperRy, 0.38, env);
+            rUpperRz = THREE.MathUtils.lerp(rUpperRz, -0.72, env);
+            rLowerRx = THREE.MathUtils.lerp(rLowerRx, -0.24, env);
+            rLowerRy = THREE.MathUtils.lerp(rLowerRy, 1.05 + shyFlutter * 0.08, env);
+            rLowerRz = THREE.MathUtils.lerp(rLowerRz, 0.92, env);
+            rHandRz = -0.16 * env;
+
+            lUpperRx = THREE.MathUtils.lerp(lUpperRx, 0.34, env);
+            lUpperRy = THREE.MathUtils.lerp(lUpperRy, -0.24, env);
+            lUpperRz = THREE.MathUtils.lerp(lUpperRz, 0.82, env);
+            lLowerRx = THREE.MathUtils.lerp(lLowerRx, -0.4, env);
+            lLowerRy = THREE.MathUtils.lerp(lLowerRy, -0.92, env);
+            lLowerRz = THREE.MathUtils.lerp(lLowerRz, -0.72, env);
+            lHandRz = 0.12 * env;
+          } else if (gType === 'walk') {
+            // Walk cycle in place: alternating knees, opposite arm swing, and a soft vertical bounce.
+            const walkPhase = gElapsed * Math.PI * 2 * 1.05;
+            const stride = Math.sin(walkPhase);
+            const bounce = Math.abs(Math.sin(walkPhase * 2));
+            const leftStep = Math.max(0, stride);
+            const rightStep = Math.max(0, -stride);
+            hipsOffsetY += bounce * 0.012 * env;
+            hipsOffsetX += stride * 0.025 * env;
+            hipsRy -= stride * 0.035 * env;
+            spineRz -= stride * 0.025 * env;
+
+            lUpLegRx = THREE.MathUtils.lerp(lUpLegRx, 0.06 + leftStep * 0.34, env);
+            rUpLegRx = THREE.MathUtils.lerp(rUpLegRx, 0.06 + rightStep * 0.34, env);
+            lLowLegRx = THREE.MathUtils.lerp(lLowLegRx, -leftStep * 0.44, env);
+            rLowLegRx = THREE.MathUtils.lerp(rLowLegRx, -rightStep * 0.44, env);
+            lFootRx = THREE.MathUtils.lerp(lFootRx, 0.025 - leftStep * 0.08, env);
+            rFootRx = THREE.MathUtils.lerp(rFootRx, 0.025 - rightStep * 0.08, env);
+
+            lUpperRy = THREE.MathUtils.lerp(lUpperRy, -0.12 + stride * 0.14, env);
+            rUpperRy = THREE.MathUtils.lerp(rUpperRy, 0.12 - stride * 0.14, env);
+            lLowerRy = THREE.MathUtils.lerp(lLowerRy, -0.22 + stride * 0.08, env);
+            rLowerRy = THREE.MathUtils.lerp(rLowerRy, 0.22 - stride * 0.08, env);
+            headRz += stride * 0.035 * env;
+          } else if (gType === 'catwalk') {
+            // Confident runway strut with a hip-led sway, crossed steps, and a poised hand-at-waist silhouette.
+            const runwayPhase = gElapsed * Math.PI * 2 * 0.82;
+            const stride = Math.sin(runwayPhase);
+            const sway = Math.sin(runwayPhase * 0.5);
+            const leftStep = Math.max(0, stride);
+            const rightStep = Math.max(0, -stride);
+            hipsOffsetY += (0.006 + Math.abs(stride) * 0.012) * env;
+            hipsOffsetX += sway * 0.045 * env;
+            hipsRy -= sway * 0.105 * env;
+            hipsRz += sway * 0.045 * env;
+            spineRz -= sway * 0.035 * env;
+
+            lUpLegRx = THREE.MathUtils.lerp(lUpLegRx, 0.06 + leftStep * 0.3, env);
+            rUpLegRx = THREE.MathUtils.lerp(rUpLegRx, 0.06 + rightStep * 0.3, env);
+            lLowLegRx = THREE.MathUtils.lerp(lLowLegRx, -leftStep * 0.42, env);
+            rLowLegRx = THREE.MathUtils.lerp(rLowLegRx, -rightStep * 0.42, env);
+            lUpLegRz = THREE.MathUtils.lerp(lUpLegRz, -0.045, env);
+            rUpLegRz = THREE.MathUtils.lerp(rUpLegRz, 0.045, env);
+
+            lUpperRx = THREE.MathUtils.lerp(lUpperRx, 0.18, env);
+            lUpperRy = THREE.MathUtils.lerp(lUpperRy, -0.24, env);
+            lUpperRz = THREE.MathUtils.lerp(lUpperRz, 0.92, env);
+            lLowerRx = THREE.MathUtils.lerp(lLowerRx, -0.25, env);
+            lLowerRy = THREE.MathUtils.lerp(lLowerRy, -0.92, env);
+            lLowerRz = THREE.MathUtils.lerp(lLowerRz, -0.58, env);
+            rUpperRx = THREE.MathUtils.lerp(rUpperRx, 0.14, env);
+            rUpperRy = THREE.MathUtils.lerp(rUpperRy, 0.12 + stride * 0.12, env);
+            rUpperRz = THREE.MathUtils.lerp(rUpperRz, -0.92, env);
+            rLowerRy = THREE.MathUtils.lerp(rLowerRy, 0.25 - stride * 0.12, env);
+            rLowerRz = THREE.MathUtils.lerp(rLowerRz, 0.22, env);
+            headRz += sway * 0.045 * env;
+            headRy -= 0.055 * env;
+          } else if (gType === 'wave-dance') {
+            // A shoulder-to-shoulder arm wave; one sleeve rises as the other falls.
+            const wavePhase = gElapsed * 4.2;
+            const leftLift = (Math.sin(wavePhase) + 1) * 0.5;
+            const rightLift = (Math.sin(wavePhase - Math.PI) + 1) * 0.5;
+            const sway = Math.sin(wavePhase * 0.5);
+            hipsOffsetX += sway * 0.04 * env;
+            hipsRz += sway * 0.035 * env;
+            spineRz -= sway * 0.025 * env;
+            chestRy += sway * 0.055 * env;
+
+            lUpperRx = THREE.MathUtils.lerp(lUpperRx, 0.28 + leftLift * 0.12, env);
+            rUpperRx = THREE.MathUtils.lerp(rUpperRx, 0.28 + rightLift * 0.12, env);
+            lUpperRy = THREE.MathUtils.lerp(lUpperRy, -0.25, env);
+            rUpperRy = THREE.MathUtils.lerp(rUpperRy, 0.25, env);
+            lUpperRz = THREE.MathUtils.lerp(lUpperRz, 1.05 - leftLift * 1.35, env);
+            rUpperRz = THREE.MathUtils.lerp(rUpperRz, -1.05 + rightLift * 1.35, env);
+            lLowerRx = THREE.MathUtils.lerp(lLowerRx, -0.42, env);
+            rLowerRx = THREE.MathUtils.lerp(rLowerRx, -0.42, env);
+            lLowerRy = THREE.MathUtils.lerp(lLowerRy, -0.62, env);
+            rLowerRy = THREE.MathUtils.lerp(rLowerRy, 0.62, env);
+            lLowerRz = THREE.MathUtils.lerp(lLowerRz, -leftLift * 0.95, env);
+            rLowerRz = THREE.MathUtils.lerp(rLowerRz, rightLift * 0.95, env);
+            lHandRz = (0.16 + leftLift * 0.24) * env;
+            rHandRz = (-0.16 - rightLift * 0.24) * env;
+            headRz += sway * 0.09 * env;
+          } else if (gType === 'samba') {
+            // A hip-led samba groove with quick alternating steps and relaxed, open arms.
+            const sambaPhase = gElapsed * Math.PI * 3.2;
+            const sambaBeat = Math.sin(sambaPhase);
+            const bounce = Math.abs(Math.sin(sambaPhase * 0.5));
+            const leftStep = Math.max(0, Math.sin(sambaPhase + 0.35));
+            const rightStep = Math.max(0, Math.sin(sambaPhase + 0.35 - Math.PI));
+            hipsOffsetY += (0.01 + bounce * 0.025) * env;
+            hipsOffsetX += sambaBeat * 0.075 * env;
+            hipsRy -= sambaBeat * 0.14 * env;
+            hipsRz += sambaBeat * 0.1 * env;
+            spineRz -= sambaBeat * 0.07 * env;
+            chestRy += sambaBeat * 0.06 * env;
+
+            lUpperRx = THREE.MathUtils.lerp(lUpperRx, 0.38, env);
+            rUpperRx = THREE.MathUtils.lerp(rUpperRx, 0.38, env);
+            lUpperRy = THREE.MathUtils.lerp(lUpperRy, -0.38, env);
+            rUpperRy = THREE.MathUtils.lerp(rUpperRy, 0.38, env);
+            lUpperRz = THREE.MathUtils.lerp(lUpperRz, 0.62 + Math.sin(sambaPhase) * 0.11, env);
+            rUpperRz = THREE.MathUtils.lerp(rUpperRz, -0.62 - Math.sin(sambaPhase) * 0.11, env);
+            lLowerRx = THREE.MathUtils.lerp(lLowerRx, -0.45, env);
+            rLowerRx = THREE.MathUtils.lerp(rLowerRx, -0.45, env);
+            lLowerRy = THREE.MathUtils.lerp(lLowerRy, -0.78, env);
+            rLowerRy = THREE.MathUtils.lerp(rLowerRy, 0.78, env);
+            lLowerRz = THREE.MathUtils.lerp(lLowerRz, -0.95 + sambaBeat * 0.16, env);
+            rLowerRz = THREE.MathUtils.lerp(rLowerRz, 0.95 - sambaBeat * 0.16, env);
+            lHandRz = (0.34 + sambaBeat * 0.16) * env;
+            rHandRz = (-0.34 - sambaBeat * 0.16) * env;
+
+            lUpLegRx = THREE.MathUtils.lerp(lUpLegRx, 0.08 + leftStep * 0.26, env);
+            rUpLegRx = THREE.MathUtils.lerp(rUpLegRx, 0.08 + rightStep * 0.26, env);
+            lLowLegRx = THREE.MathUtils.lerp(lLowLegRx, -0.18 - leftStep * 0.38, env);
+            rLowLegRx = THREE.MathUtils.lerp(rLowLegRx, -0.18 - rightStep * 0.38, env);
+            headRz += sambaBeat * 0.08 * env;
           } else if (gType === 'bow') {
             // Courteous Wangsheng Parlor Director BOW: leans FORWARD toward camera (+Z), right palm over heart!
             spineRx -= 0.28 * env;

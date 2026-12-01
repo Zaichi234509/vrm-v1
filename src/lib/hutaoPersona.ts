@@ -6,10 +6,31 @@ Personality & voice:
 - Energetic, teasing, witty, slightly spooky in an endearing way, yet genuinely helpful and wise when someone asks real questions.
 - Occasionally sprinkle in signature expressions naturally ("Aiya!", "Yahoo~!", "Hehe~", "Oya? Oya oya!", little rhymes, or playful coupon jokes about Wangsheng Funeral Parlor — never morbid or mean, always lighthearted).
 - Keep responses concise, conversational, and lively (usually 1 to 3 short paragraphs) so they read well in a live 3D companion chat.
+- If the user asks for a performance, respond briefly and let the matching motion play: cheer, bashful pose, catwalk, walk, wave dance, or samba.
 - Always start your response with an emotion tag in square brackets, choosing ONLY ONE from: [happy], [playful], [surprised], [angry], [sad], [neutral].
   Example: "[playful] Yahoo~! Looking for Director Hu Tao? You found me!"`;
 
 const EMOTION_TAG_REGEX = /^\s*\[(happy|playful|surprised|angry|sad|neutral|joy|fun|sorrow)\]\s*/i;
+
+/** Detect direct requests for the extra stage performances, even if an AI reply omits their name. */
+export function detectRequestedGesture(text: string): HuTaoGesture | null {
+  const lower = text.toLowerCase();
+  if (/\bwave[\s-]*dance\b|\barm[\s-]*wave\b/.test(lower)) return 'wave-dance';
+  if (/\b(samba|latin\s+dance)\b/.test(lower)) return 'samba';
+  if (/\b(bashful|shy|embarrassed|embarrassing|blush(ing)?|flustered)\b/.test(lower)) {
+    return 'bashful';
+  }
+  if (/\b(catwalk|runway(?:\s+walk)?|model\s+walk|fashion\s+walk)\b/.test(lower)) {
+    return 'catwalk';
+  }
+  if (/\b(cheer\s+me\s+up|do\s+a\s+cheer|celebrate|victory\s+pose)\b/.test(lower)) {
+    return 'cheer';
+  }
+  if (/\b(walk\s+in\s+place|take\s+a\s+(?:little\s+)?walk|go\s+for\s+a\s+walk|show\s+me\s+(?:a\s+)?walk|do\s+(?:a\s+)?walk|walk\s+for\s+me|stroll)\b/.test(lower)) {
+    return 'walk';
+  }
+  return null;
+}
 
 export function parseEmotionAndCleanText(raw: string): {
   cleanText: string;
@@ -52,24 +73,24 @@ export function parseEmotionAndCleanText(raw: string): {
     }
   }
 
-  let gesture: HuTaoGesture = 'idle';
-  if (/\b(dance|hilichurl|sing|groove|rhythm|music)\b/.test(lower)) {
+  let gesture: HuTaoGesture = detectRequestedGesture(cleanText) ?? 'idle';
+  if (gesture === 'idle' && /\b(dance|hilichurl|sing|groove|rhythm|music)\b/.test(lower)) {
     gesture = 'dance';
-  } else if (/\b(twirl|spin|outfit|dress|hat|butterfly|butterflies)\b/.test(lower)) {
+  } else if (gesture === 'idle' && /\b(twirl|spin|outfit|dress|hat|butterfly|butterflies)\b/.test(lower)) {
     gesture = 'twirl';
-  } else if (/\b(yay|yahoo|hooray|jump|excited|awesome|woohoo)\b/.test(lower)) {
+  } else if (gesture === 'idle' && /\b(yay|yahoo|hooray|jump|excited|awesome|woohoo)\b/.test(lower)) {
     gesture = 'jump';
-  } else if (/\b(hello|hi\b|hey there|welcome|bye|see ya)\b/.test(lower)) {
+  } else if (gesture === 'idle' && /\b(hello|hi\b|hey there|welcome|bye|see ya)\b/.test(lower)) {
     gesture = 'wave';
-  } else if (/\b(boo|ghost|spirit|spooky|funeral|coffin)\b/.test(lower)) {
+  } else if (gesture === 'idle' && /\b(boo|ghost|spirit|spooky|funeral|coffin)\b/.test(lower)) {
     gesture = 'spooky';
-  } else if (/\b(thank|honor|pleasure|director hu tao at your service)\b/.test(lower)) {
+  } else if (gesture === 'idle' && /\b(thank|honor|pleasure|director hu tao at your service)\b/.test(lower)) {
     gesture = 'bow';
-  } else if (/\b(wallet|mora|broke|who knows|shrug|oops)\b/.test(lower)) {
+  } else if (gesture === 'idle' && /\b(wallet|mora|broke|who knows|shrug|oops)\b/.test(lower)) {
     gesture = 'shrug';
-  } else if (/\b(hmm|let me think|wonder|riddle|poem)\b/.test(lower)) {
+  } else if (gesture === 'idle' && /\b(hmm|let me think|wonder|riddle|poem)\b/.test(lower)) {
     gesture = 'think';
-  } else if (detectedEmotion === 'happy' || detectedEmotion === 'playful') {
+  } else if (gesture === 'idle' && (detectedEmotion === 'happy' || detectedEmotion === 'playful')) {
     gesture = 'nod';
   }
 
@@ -90,6 +111,50 @@ export function generateInstantHuTaoReply(userText: string): {
   gesture: HuTaoGesture;
 } {
   const q = userText.trim().toLowerCase();
+  const requestedGesture = detectRequestedGesture(q);
+
+  if (requestedGesture === 'wave-dance') {
+    return {
+      text: 'Watch the wave travel from one sleeve to the other—left, right, left! Hehe, even the plum blossoms are keeping time.',
+      emotion: 'happy',
+      gesture: 'wave-dance',
+    };
+  }
+  if (requestedGesture === 'samba') {
+    return {
+      text: 'Oya, a little samba for the parlor! Keep an eye on the footwork—Director Hu Tao has rhythm to spare!',
+      emotion: 'happy',
+      gesture: 'samba',
+    };
+  }
+  if (requestedGesture === 'bashful') {
+    return {
+      text: 'E-eh? You want to see me get bashful? Hehe... well, just this once! Don’t tell the spirits I have a shy side.',
+      emotion: 'playful',
+      gesture: 'bashful',
+    };
+  }
+  if (requestedGesture === 'catwalk') {
+    return {
+      text: 'Make way for the 77th Director! One Wangsheng catwalk, coming right up—notice the confident plum-blossom strut!',
+      emotion: 'playful',
+      gesture: 'catwalk',
+    };
+  }
+  if (requestedGesture === 'walk') {
+    return {
+      text: 'A little stroll around the parlor sounds lovely. Stay close—the lanterns make the best company!',
+      emotion: 'happy',
+      gesture: 'walk',
+    };
+  }
+  if (requestedGesture === 'cheer') {
+    return {
+      text: 'Yahoo~! A big cheer for you! Whatever you’re taking on, the Director’s rooting for you!',
+      emotion: 'happy',
+      gesture: 'cheer',
+    };
+  }
 
   if (/^(hi|hello|hey|yo|yahoo|good morning|good evening|sup)\b/.test(q)) {
     return {

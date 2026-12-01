@@ -17,6 +17,13 @@ Click **Free APIs** in the top-right of the chat panel to switch between:
 9. **Ollama / LM Studio** (`Local` — connect to `http://localhost:11434/v1`)
 10. **In-Browser WebGPU / WASM** (`Offline` — `@mlc-ai/web-llm` & `@huggingface/transformers`)
 
+## Hu Tao VRM Interactions
+
+- Tap Hu Tao to trigger a randomized head-pat reaction.
+- Use the stage **Moves** rail for quick emotes, then open **More** for Cheer, Bashful, Catwalk, Walk, Wave Dance, Samba, and Rest.
+- You can also ask for the new performances in chat; they use procedural humanoid poses and play locally without downloading extra animation files. Walk is an in-place cycle.
+- Drag to orbit, pinch or scroll to zoom, and use the camera presets to reframe the stage.
+
 ## Running Locally
 
 ```bash

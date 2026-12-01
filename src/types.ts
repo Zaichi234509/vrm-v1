@@ -16,7 +16,13 @@ export type HuTaoGesture =
   | 'jump'
   | 'twirl'
   | 'dance'
-  | 'shrug';
+  | 'shrug'
+  | 'cheer'
+  | 'bashful'
+  | 'catwalk'
+  | 'walk'
+  | 'wave-dance'
+  | 'samba';
 
 export type CameraPreset = 'portrait' | 'upper' | 'full';
 
