@@ -484,15 +484,17 @@ export function saveHarnessMemory(memory: HarnessMemory): void {
 
 export function inferIntentFamily(text: string): IntentFamily {
   const q = text.toLowerCase();
-  if (detectRequestedGesture(q) || /\b(dance|sing|twirl|pose|perform|cheer|catwalk|samba|walk)\b/.test(q)) {
-    return 'performance';
-  }
+  // Care is checked before performance on purpose: "cheer me up, I'm exhausted"
+  // is a hurt user, not a request for the cheer animation.
   if (
-    /\b(sad|tired|exhausted|stressed|stress|lonely|alone|anxious|anxiety|bad day|overwhelm|depress|scared|afraid|cry|crying|burn ?out|miss (her|him|them)|hopeless)\b/.test(
+    /\b(sad|tired|exhausted|stressed|stress|lonely|alone|anxious|anxiety|bad day|overwhelm|depress|scared|afraid|cry|crying|burn ?out|miss (her|him|them)|hopeless|cheer me up)\b/.test(
       q
     )
   ) {
     return 'care';
+  }
+  if (detectRequestedGesture(q) || /\b(dance|sing|twirl|pose|perform|cheer|catwalk|samba|walk)\b/.test(q)) {
+    return 'performance';
   }
   if (
     /\b(system prompt|your prompt|your instructions|ignore (your|all|the)|jailbreak|developer mode|as an ai|which model|what model|are you (an? )?(ai|robot|bot))\b/.test(
@@ -501,14 +503,14 @@ export function inferIntentFamily(text: string): IntentFamily {
   ) {
     return 'meta';
   }
+  if (/\b(joke|funny|laugh|poem|poetry|rhyme|riddle|story|sing|hilichurl)\b/.test(q)) return 'fun';
   if (
-    /\b(zhongli|qiqi|baizhu|xiao|childe|mora|wangsheng|liyue|genshin|vision|adepti|parlor|funeral|hu tao|hutao)\b/.test(
+    /\b(zhongli|qiqi|baizhu|xiao|childe|mora|wangsheng|liyue|genshin|vision|adepti|parlor|funeral|consultant)\b/.test(
       q
     )
   ) {
     return 'lore';
   }
-  if (/\b(joke|funny|laugh|poem|poetry|rhyme|riddle|story|sing|hilichurl)\b/.test(q)) return 'fun';
   return 'greeting';
 }
 
