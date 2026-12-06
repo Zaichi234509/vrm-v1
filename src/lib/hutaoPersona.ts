@@ -78,7 +78,8 @@ export function detectRequestedGesture(text: string): HuTaoGesture | null {
   if (/\b(cheer\s+me\s+up|do\s+a\s+cheer|celebrate|victory\s+pose)\b/.test(lower)) {
     return hasEmotionalDistress(lower) ? null : 'cheer';
   }
-  if (/\b(walk\s+in\s+place|take\s+a\s+(?:little\s+)?walk|go\s+for\s+a\s+walk|show\s+me\s+(?:a\s+)?walk|do\s+(?:a\s+)?walk|walk\s+for\s+me|stroll)\b/.test(lower)) {
+  if (/\b(?:can|could|would|will)\s+you\s+(?:please\s+)?wave\b/.test(lower)) return 'wave';
+  if (/\b(walk\s+in\s+place|take\s+a\s+(?:little\s+)?walk|go\s+for\s+a\s+walk|show\s+me\s+(?:a\s+)?walk|give\s+me\s+a\s+(?:little\s+)?walk|do\s+(?:a\s+)?walk|walk\s+for\s+me|stroll)\b/.test(lower)) {
     return 'walk';
   }
   return null;
