@@ -4,6 +4,9 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { VRM, VRMHumanBoneName, VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
 import type { CameraPreset, HuTaoEmotion, HuTaoGesture } from '../types';
+import { VrmExpressionController } from '../lib/vrm/vrmExpressionController';
+import { VrmGestureController } from '../lib/vrm/vrmGestureController';
+import { loadVrmModel } from '../lib/vrm/vrmLoader';
 
 interface VrmStageProps {
   vrmUrl: string;
@@ -12,6 +15,7 @@ interface VrmStageProps {
   gestureTrigger: number;
   isTalking: boolean;
   isThinking: boolean;
+  animationsEnabled?: boolean;
   cameraPreset: CameraPreset;
   elevationOffset?: number;
   onHeadPat?: () => void;
@@ -125,25 +129,6 @@ interface BurstParticle {
   maxLife: number;
 }
 
-const GESTURE_DURATIONS: Record<HuTaoGesture, number> = {
-  idle: 0,
-  wave: 2.3,
-  nod: 1.8,
-  spooky: 2.7,
-  bow: 2.4,
-  think: 2.6,
-  jump: 1.65,
-  twirl: 2.3,
-  dance: 4.0,
-  shrug: 2.1,
-  cheer: 2.8,
-  bashful: 3.4,
-  catwalk: 5.2,
-  walk: 4.2,
-  'wave-dance': 5.4,
-  samba: 5.8,
-};
-
 // Base stage elevation so Hu Tao stands clearly elevated on a glowing ritual dais above the bottom UI bar
 const BASE_STAGE_ELEVATION = 0.22;
 
@@ -154,6 +139,7 @@ export function VrmStage({
   gestureTrigger,
   isTalking,
   isThinking,
+  animationsEnabled = true,
   cameraPreset,
   elevationOffset = 0,
   onHeadPat,
@@ -165,12 +151,10 @@ export function VrmStage({
 
   // Reactive refs consumed inside the 60fps Three.js loop
   const emotionRef = useRef<HuTaoEmotion>(emotion);
-  const gestureRef = useRef<{ type: HuTaoGesture; startTime: number }>({
-    type: gesture,
-    startTime: -10,
-  });
+  const gestureRef = useRef(new VrmGestureController());
   const talkingRef = useRef<boolean>(isTalking);
   const thinkingRef = useRef<boolean>(isThinking);
+  const animationsEnabledRef = useRef(animationsEnabled);
   const elevationOffsetRef = useRef<number>(elevationOffset);
   const onHeadPatRef = useRef(onHeadPat);
   const spawnBurstRef = useRef<((originY?: number) => void) | null>(null);
@@ -228,8 +212,8 @@ export function VrmStage({
   }, [emotion]);
 
   useEffect(() => {
-    gestureRef.current = { type: gesture, startTime: performance.now() / 1000 };
-    if (gesture !== 'idle') {
+    gestureRef.current.start(gesture, performance.now() / 1000);
+    if (gesture !== 'idle' && animationsEnabledRef.current) {
       const stageY = BASE_STAGE_ELEVATION + elevationOffsetRef.current;
       spawnBurstRef.current?.(stageY + 0.95);
     }
@@ -238,6 +222,10 @@ export function VrmStage({
   useEffect(() => {
     talkingRef.current = isTalking;
   }, [isTalking]);
+
+  useEffect(() => {
+    animationsEnabledRef.current = animationsEnabled;
+  }, [animationsEnabled]);
 
   useEffect(() => {
     thinkingRef.current = isThinking;
@@ -279,11 +267,18 @@ export function VrmStage({
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
     // Renderer (capped DPR per `threejs-animation`)
-    const renderer = new THREE.WebGLRenderer({
-      antialias: true,
-      alpha: true,
-      powerPreference: 'high-performance',
-    });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        alpha: true,
+        powerPreference: 'high-performance',
+      });
+    } catch (error) {
+      console.error('WebGL initialization failed:', error);
+      setLoadError('3D rendering is unavailable in this browser. Chat is still available.');
+      return;
+    }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(container.clientWidth, container.clientHeight);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -695,16 +690,9 @@ export function VrmStage({
     setIsModelLoaded(false);
     setLoadProgress(0);
 
-    loader.load(
-      vrmUrl,
-      (gltf) => {
-        if (disposed) return;
-        const vrm = gltf.userData.vrm as VRM | undefined;
-        if (!vrm) {
-          setLoadError('File loaded, but no VRM metadata was found.');
-          return;
-        }
-
+    const cancelVrmLoad = loadVrmModel(loader, vrmUrl, {
+      dispose: (root) => { root.removeFromParent(); VRMUtils.deepDispose(root); },
+      onLoad: (gltf, vrm) => {
         VRMUtils.removeUnnecessaryVertices(gltf.scene);
         VRMUtils.combineSkeletons(gltf.scene);
         VRMUtils.rotateVRM0(vrm);
@@ -756,18 +744,17 @@ export function VrmStage({
         setLoadProgress(100);
         spawnBurst(stageY + headLocalY * 0.85);
       },
-      (progressEvt) => {
+      onProgress: (progressEvt) => {
         if (progressEvt.total > 0) {
           setLoadProgress(Math.round((progressEvt.loaded / progressEvt.total) * 100));
         }
       },
-      (err) => {
+      onError: (err) => {
         console.error('Failed to load VRM:', err);
-        if (!disposed) {
-          setLoadError('Could not load Hu Tao VRM model. Check public/hutao.vrm.');
-        }
-      }
-    );
+        setLoadError(err instanceof Error && err.message.includes('no VRM metadata')
+          ? err.message : 'Could not load Hu Tao VRM model. Check public/hutao.vrm.');
+      },
+    });
 
     // Resize observer (also re-frames camera smoothly when switching mobile portrait/landscape or drawer height)
     const handleResize = () => {
@@ -825,20 +812,8 @@ export function VrmStage({
     let smoothedHipsOffsetX = 0;
     let smoothedRootSpinY = 0;
 
-    // Expression & blink state
     const clock = new THREE.Clock();
-    let nextBlinkTime = 2.0;
-    let blinkStart = -1;
-    const blinkDuration = 0.14;
-
-    const currentExpWeights: Record<string, number> = {
-      happy: 0,
-      relaxed: 0,
-      angry: 0,
-      sad: 0,
-      Surprised: 0,
-      surprised: 0,
-    };
+    const expressionController = new VrmExpressionController();
 
     // Deterministic URL `?t=N` freeze support per `threejs-animation` verify contract
     const freezeParam =
@@ -853,7 +828,7 @@ export function VrmStage({
       const dt = Math.min(rawDt > 0 ? rawDt : 1 / 60, 1 / 24);
       const elapsed =
         fixedTime !== null && !Number.isNaN(fixedTime) ? fixedTime : clock.elapsedTime;
-      const motionScale = reducedMotion ? 0.25 : 1.0;
+      const motionScale = animationsEnabledRef.current ? (reducedMotion ? 0.25 : 1.0) : 0;
 
       // Smoothly elevate/adjust stage height if user clicks Height controls
       const targetStageY = BASE_STAGE_ELEVATION + elevationOffsetRef.current;
@@ -919,13 +894,13 @@ export function VrmStage({
       const baseHeadWorldY = stageGroup.position.y + calibratedHeightsRef.current.headLocalY;
       lookAtTarget.position.x = damp(
         lookAtTarget.position.x,
-        pointerNDC.x * 0.48 + Math.sin(elapsed * 0.6) * 0.06,
+        (pointerNDC.x * 0.48 + Math.sin(elapsed * 0.6) * 0.06) * motionScale,
         7,
         dt
       );
       lookAtTarget.position.y = damp(
         lookAtTarget.position.y,
-        baseHeadWorldY + pointerNDC.y * 0.26,
+        baseHeadWorldY + pointerNDC.y * 0.26 * motionScale,
         7,
         dt
       );
@@ -1001,12 +976,12 @@ export function VrmStage({
         let rFootRx = 0.04 + Math.max(0, -weightShift) * 0.04;
 
         // Head & Neck (pointer tracking: pointer up +Y => headRx > 0; pointer right +X => headRy < 0)
-        let headRx = Math.sin(elapsed * 1.4) * 0.025 * motionScale + pointerNDC.y * 0.1;
-        let headRy = Math.sin(elapsed * 0.75) * 0.045 * motionScale - pointerNDC.x * 0.2;
+        let headRx = (Math.sin(elapsed * 1.4) * 0.025 + pointerNDC.y * 0.1) * motionScale;
+        let headRy = (Math.sin(elapsed * 0.75) * 0.045 - pointerNDC.x * 0.2) * motionScale;
         let headRz = secondaryLag * 0.045;
 
         // Thinking state pose (right hand raised forward to chin, curious head tilt)
-        if (thinkingRef.current) {
+        if (thinkingRef.current && animationsEnabledRef.current) {
           headRz = 0.14 + Math.sin(elapsed * 2.6) * 0.03;
           headRx = -0.06;
           rUpperRx = 0.55;
@@ -1018,9 +993,10 @@ export function VrmStage({
         }
 
         // --- Active Choreographed Gestures (`animation-principles`: Anticipation -> Overshoot Action -> Follow-Through) ---
-        const gType = gestureRef.current.type;
-        const gDur = GESTURE_DURATIONS[gType] || 0;
-        const gElapsed = performance.now() / 1000 - gestureRef.current.startTime;
+        const activeGesture = gestureRef.current.state(performance.now() / 1000);
+        const gType = animationsEnabledRef.current ? activeGesture.type : 'idle';
+        const gDur = activeGesture.duration;
+        const gElapsed = activeGesture.elapsed;
 
         if (gType !== 'idle' && gElapsed >= 0 && gElapsed < gDur) {
           const p = gElapsed / gDur;
@@ -1045,6 +1021,15 @@ export function VrmStage({
             headRz -= 0.12 * env;
             lUpLegRx += 0.06 * env;
             lLowLegRx -= 0.12 * env;
+          } else if (gType === 'shake') {
+            headRy += Math.sin(gElapsed * 9) * 0.28 * env;
+          } else if (gType === 'point') {
+            // An approximate forward arm point; finger articulation varies by rig.
+            rUpperRx = THREE.MathUtils.lerp(rUpperRx, 0.4, env);
+            rUpperRy = THREE.MathUtils.lerp(rUpperRy, 0.7, env);
+            rUpperRz = THREE.MathUtils.lerp(rUpperRz, -0.55, env);
+            rLowerRy = THREE.MathUtils.lerp(rLowerRy, 0.2, env);
+            rLowerRz = THREE.MathUtils.lerp(rLowerRz, 0.15, env);
           } else if (gType === 'spooky') {
             // Playful Boo Tao GHOST PAWS: leans FORWARD (+Z), elbows down & forward, wrists up in front, palms facing forward/down!
             const crouch = p < 0.18 ? Math.sin((p / 0.18) * Math.PI) * -0.045 : 0.02 * env;
@@ -1390,7 +1375,7 @@ export function VrmStage({
         }
 
         // Lively conversational hand & head cadence while speaking (hands gesture forward +Z!)
-        if (talkingRef.current) {
+        if (talkingRef.current && animationsEnabledRef.current && gType === 'idle') {
           const talkWave = Math.sin(elapsed * 6.8) * motionScale;
           headRx -= Math.abs(Math.sin(elapsed * 7.2)) * 0.035 * motionScale;
           headRz += Math.cos(elapsed * 4.8) * 0.025 * motionScale;
@@ -1439,7 +1424,7 @@ export function VrmStage({
         applyBoneDamped(humanoid, 'rightHand', rHandRx, rHandRy, rHandRz, 9, dt);
 
         // Subtle natural finger curl so hands never look flat/stiff
-        const fingerCurl = 0.18 + Math.sin(elapsed * 1.7) * 0.04;
+        const fingerCurl = 0.18 + Math.sin(elapsed * 1.7) * 0.04 * motionScale;
         const fingerBones: VRMHumanBoneName[] = [
           'leftIndexProximal',
           'leftMiddleProximal',
@@ -1462,56 +1447,8 @@ export function VrmStage({
         applyBoneDamped(humanoid, 'leftFoot', lFootRx, 0, 0, 13, dt);
         applyBoneDamped(humanoid, 'rightFoot', rFootRx, 0, 0, 13, dt);
 
-        // --- 4) Facial Expressions, Natural Blinking & Lip-Sync Syllable Shapes ---
-        if (expManager) {
-          const activeEmotion = emotionRef.current;
-
-          const targets: Record<string, number> = {
-            happy: activeEmotion === 'happy' ? 0.92 : 0,
-            relaxed: activeEmotion === 'playful' ? 0.95 : 0,
-            angry: activeEmotion === 'angry' ? 0.85 : 0,
-            sad: activeEmotion === 'sad' ? 0.85 : 0,
-            Surprised: activeEmotion === 'surprised' ? 0.9 : 0,
-            surprised: activeEmotion === 'surprised' ? 0.9 : 0,
-          };
-
-          for (const key of Object.keys(currentExpWeights)) {
-            currentExpWeights[key] = damp(currentExpWeights[key], targets[key] ?? 0, 8, dt);
-            expManager.setValue(key, currentExpWeights[key]);
-          }
-
-          if (elapsed >= nextBlinkTime) {
-            blinkStart = elapsed;
-            nextBlinkTime = elapsed + 2.5 + Math.random() * 3.6;
-          }
-          let blinkWeight = 0;
-          if (blinkStart >= 0) {
-            const bProg = (elapsed - blinkStart) / blinkDuration;
-            if (bProg <= 1) {
-              blinkWeight = Math.sin(bProg * Math.PI);
-            } else {
-              blinkStart = -1;
-            }
-          }
-          if (currentExpWeights.happy > 0.55) {
-            blinkWeight = 0;
-          }
-          expManager.setValue('blink', blinkWeight);
-
-          if (talkingRef.current) {
-            const aa = Math.max(0, Math.sin(elapsed * 14.5)) * 0.65;
-            const oh = Math.max(0, Math.sin(elapsed * 9.3 + 1.4)) * 0.42;
-            const ih = Math.max(0, Math.sin(elapsed * 11.7 + 2.8)) * 0.3;
-            expManager.setValue('aa', aa);
-            expManager.setValue('oh', oh);
-            expManager.setValue('ih', ih);
-          } else {
-            const idleSmile = activeEmotion === 'playful' ? 0.12 : 0;
-            expManager.setValue('aa', idleSmile);
-            expManager.setValue('oh', 0);
-            expManager.setValue('ih', 0);
-          }
-        }
+        // Procedural mouth motion follows speech activity; it is not phoneme synchronization.
+        expressionController.update(expManager, emotionRef.current, talkingRef.current, elapsed, dt);
 
         currentVrm.update(dt);
       }
@@ -1526,6 +1463,7 @@ export function VrmStage({
     // Clean GPU & Event Teardown (`threejs-animation` skill)
     return () => {
       disposed = true;
+      cancelVrmLoad();
       renderer.setAnimationLoop(null);
       resizeObserver.disconnect();
       window.removeEventListener('pointermove', handlePointerMove);
@@ -1537,6 +1475,7 @@ export function VrmStage({
       petalTex.dispose();
       shadowTex.dispose();
       if (currentVrm) {
+        currentVrm.scene.removeFromParent();
         VRMUtils.deepDispose(currentVrm.scene);
       }
       disposeSceneGraph(scene);

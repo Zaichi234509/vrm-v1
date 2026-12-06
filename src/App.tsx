@@ -27,6 +27,7 @@ import { ApiSettingsModal } from './components/ApiSettingsModal';
 import { HarnessLabModal } from './components/HarnessLabModal';
 import { useMediaQuery } from './hooks/useMediaQuery';
 import { aiEngine } from './lib/localAiEngine';
+import { createBrowserVoiceController, type VoiceController } from './lib/voice/voiceController';
 import { detectRequestedGesture, QUICK_PROMPTS, resolveDanceResponseGesture } from './lib/hutaoPersona';
 import { resetHarnessMemory, type HarnessMemory } from './lib/harness';
 import type {
@@ -60,6 +61,8 @@ const ACTION_BUTTONS: { id: HuTaoGesture; label: string; emoji: string; emo: HuT
 ];
 
 const MORE_ACTION_BUTTONS: { id: HuTaoGesture; label: string; emoji: string; emo: HuTaoEmotion }[] = [
+  { id: 'shake', label: 'Shake Head', emoji: '↔️', emo: 'neutral' },
+  { id: 'point', label: 'Point', emoji: '👉', emo: 'neutral' },
   { id: 'cheer', label: 'Cheer', emoji: '🎉', emo: 'happy' },
   { id: 'bashful', label: 'Bashful', emoji: '🙈', emo: 'playful' },
   { id: 'catwalk', label: 'Catwalk', emoji: '💃', emo: 'playful' },
@@ -114,6 +117,13 @@ export default function App() {
   const [input, setInput] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
   const [isTalking, setIsTalking] = useState(false);
+  const [voiceEnabled, setVoiceEnabled] = useState(false);
+  const [voiceAvailable, setVoiceAvailable] = useState(false);
+  const [voiceSpeaking, setVoiceSpeaking] = useState(false);
+  const [animationsEnabled, setAnimationsEnabled] = useState(true);
+  const voiceRef = useRef<VoiceController | null>(null);
+  const voiceEnabledRef = useRef(false);
+  const mountedRef = useRef(false);
 
   const [emotion, setEmotion] = useState<HuTaoEmotion>('playful');
   const [gesture, setGesture] = useState<HuTaoGesture>('wave');
@@ -139,6 +149,19 @@ export default function App() {
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const talkHoldTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const voice = createBrowserVoiceController(setVoiceSpeaking);
+    voiceRef.current = voice;
+    setVoiceAvailable(voice.available);
+    return () => {
+      mountedRef.current = false;
+      voice.dispose();
+      voiceRef.current = null;
+      if (talkHoldTimerRef.current) window.clearTimeout(talkHoldTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     const unsub = aiEngine.subscribe(setAiStatus);
@@ -199,6 +222,9 @@ export default function App() {
       const trimmed = rawText.trim();
       if (!trimmed || isGenerating) return;
       const requestedGesture = detectRequestedGesture(trimmed);
+      voiceRef.current?.stop();
+      if (talkHoldTimerRef.current) window.clearTimeout(talkHoldTimerRef.current);
+      setIsTalking(false);
 
       // If user sends a message while in minimal stage-peek mode on mobile, expand to split view so they see Hu Tao + reply!
       if (!isDesktop && mobileSheetMode === 'peek') {
@@ -233,7 +259,8 @@ export default function App() {
           historySnapshot,
           trimmed,
           (partialCleanText) => {
-            setIsTalking(true);
+            if (!mountedRef.current) return;
+            if (!voiceEnabledRef.current) setIsTalking(true);
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === assistantId ? { ...m, content: partialCleanText, streaming: true } : m
@@ -242,6 +269,9 @@ export default function App() {
           }
         );
 
+        if (!mountedRef.current) return;
+        const responseGesture = result.missingKeyPrompt ? 'think' :
+          requestedGesture ?? resolveDanceResponseGesture(trimmed, result.gesture);
         setMessages((prev) =>
           prev.map((m) =>
             m.id === assistantId
@@ -249,7 +279,7 @@ export default function App() {
                   ...m,
                   content: result.finalText,
                   emotion: result.emotion,
-                  gesture: requestedGesture ?? resolveDanceResponseGesture(trimmed, result.gesture),
+                  gesture: responseGesture,
                   providerUsed: result.providerLabel,
                   streaming: false,
                 }
@@ -257,13 +287,20 @@ export default function App() {
           )
         );
 
-        triggerGesture(requestedGesture ?? resolveDanceResponseGesture(trimmed, result.gesture), result.emotion);
-        pulseTalking(900);
+        triggerGesture(responseGesture, result.emotion);
+        if (voiceEnabledRef.current && !result.missingKeyPrompt) {
+          voiceRef.current?.speak(assistantId, result.finalText);
+        } else if (!result.missingKeyPrompt) {
+          pulseTalking(900);
+        } else {
+          setIsTalking(false);
+        }
 
         if (result.missingKeyPrompt) {
           setShowApiModal(true);
         }
       } catch (err) {
+        if (!mountedRef.current) return;
         console.error('Chat error:', err);
         setMessages((prev) =>
           prev.map((m) =>
@@ -280,7 +317,7 @@ export default function App() {
         setEmotion('surprised');
         setIsTalking(false);
       } finally {
-        setIsGenerating(false);
+        if (mountedRef.current) setIsGenerating(false);
       }
     },
     [isDesktop, isGenerating, messages, mobileSheetMode, pulseTalking, triggerGesture]
@@ -298,6 +335,8 @@ export default function App() {
 
   const handleClearChat = () => {
     if (isGenerating) return;
+    voiceRef.current?.stop();
+    setIsTalking(false);
     setMessages([
       {
         ...INITIAL_GREETING,
@@ -385,8 +424,31 @@ export default function App() {
         </div>
 
         {/* Actions */}
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex min-w-0 shrink flex-wrap justify-end items-center gap-1 sm:gap-2">
           <span className={`h-2 w-2 rounded-full lg:hidden ${statusDotClass}`} />
+          <button type="button" disabled={!voiceAvailable}
+            aria-label={voiceEnabled ? 'Disable voice' : 'Enable voice'}
+            aria-pressed={voiceEnabled}
+            title={voiceAvailable ? 'Toggle browser voice' : 'Browser speech synthesis unavailable'}
+            onClick={() => {
+              const next = !voiceEnabled;
+              voiceEnabledRef.current = next;
+              setVoiceEnabled(next);
+              if (!next) { voiceRef.current?.stop(); setIsTalking(false); }
+            }}
+            className="glass min-h-[36px] rounded-xl px-2 text-xs text-amber-200 disabled:opacity-40">
+            {voiceEnabled ? 'Voice on' : 'Voice off'}
+          </button>
+          <button type="button" aria-label="Stop speaking" disabled={!voiceEnabled}
+            onClick={() => { voiceRef.current?.stop(); setIsTalking(false); }}
+            className="glass min-h-[36px] rounded-xl px-2 text-xs text-amber-200 disabled:opacity-40">Stop</button>
+          <button type="button" aria-label={animationsEnabled ? 'Disable character animation' : 'Enable character animation'}
+            aria-pressed={animationsEnabled}
+            onClick={() => { setAnimationsEnabled((value) => !value); triggerGesture('idle'); }}
+            className="glass min-h-[36px] rounded-xl px-2 text-xs text-amber-200">
+            {animationsEnabled ? 'Motion on' : 'Motion off'}
+          </button>
+          {voiceSpeaking && <span role="status" className="text-xs text-amber-200">Speaking</span>}
           <button
             type="button"
             onClick={() => setShowHarnessLab(true)}
@@ -433,7 +495,8 @@ export default function App() {
               emotion={emotion}
               gesture={gesture}
               gestureTrigger={gestureTrigger}
-              isTalking={isTalking}
+              isTalking={voiceEnabled ? voiceSpeaking : isTalking}
+              animationsEnabled={animationsEnabled}
               isThinking={isGenerating && !isTalking}
               cameraPreset={cameraPreset}
               elevationOffset={elevationOffset}

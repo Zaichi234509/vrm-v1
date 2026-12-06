@@ -643,3 +643,12 @@ describe('distress keyword boundaries', () => {
     expect(generateInstantHuTaoReply('Do a little spin.').gesture).toBe('twirl');
   });
 });
+
+describe('new movement request boundaries', () => {
+  it.each(['Please do not shake your head.', 'Do not point over there.', 'Point of view is important.'])('does not turn %s into a movement', (text) => {
+    expect(detectRequestedGesture(text)).toBeNull();
+  });
+  it.each([['Can you shake your head?', 'shake'], ['Please point over there.', 'point']] as const)('recognises %s', (text, gesture) => {
+    expect(detectRequestedGesture(text)).toBe(gesture);
+  });
+});

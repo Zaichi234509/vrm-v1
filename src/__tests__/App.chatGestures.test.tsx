@@ -17,10 +17,10 @@ vi.mock('../lib/localAiEngine', () => ({
   },
 }));
 vi.mock('../components/VrmStage', () => ({
-  VrmStage: ({ gesture, emotion, gestureTrigger, isThinking }: {
-    gesture: HuTaoGesture; emotion: HuTaoEmotion; gestureTrigger: number; isThinking: boolean;
+  VrmStage: ({ gesture, emotion, gestureTrigger, isThinking, isTalking, animationsEnabled }: {
+    gesture: HuTaoGesture; emotion: HuTaoEmotion; gestureTrigger: number; isThinking: boolean; isTalking: boolean; animationsEnabled: boolean;
   }) => <div data-testid="vrm-stage" data-gesture={gesture} data-emotion={emotion}
-    data-trigger={gestureTrigger} data-thinking={String(isThinking)} />,
+    data-trigger={gestureTrigger} data-thinking={String(isThinking)} data-talking={String(isTalking)} data-animation={String(animationsEnabled)} />,
 }));
 vi.mock('../components/ApiSettingsModal', () => ({ ApiSettingsModal: () => null }));
 vi.mock('../components/HarnessLabModal', () => ({ HarnessLabModal: () => null }));
@@ -58,15 +58,17 @@ afterEach(() => {
   localStorage.clear();
   Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 /** Keep the provider pending to observe both the thinking state and the final stage props. */
-async function startChat(text: string) {
+async function startChat(text: string, enableVoice = false) {
   const pending = deferred<Result>();
   mocks.chatStream.mockImplementationOnce((_history, _prompt, _onChunk) => pending.promise);
   const user = userEvent.setup();
   render(<App />);
   const initialTrigger = trigger();
+  if (enableVoice) await user.click(screen.getByRole('button', { name: 'Enable voice' }));
   const input = screen.getByPlaceholderText('Whisper to the Director…') as HTMLInputElement;
   await user.type(input, text);
   await user.click(screen.getByRole('button', { name: 'Send message' }));
@@ -122,6 +124,8 @@ describe('App chat to stage gesture integration', () => {
     ['Hello!', 'wave', 'wave'],
     ['Can you wave?', 'wave', 'think'],
     ['Give me a little walk.', 'walk', 'nod'],
+    ['Shake your head.', 'shake', 'nod'],
+    ['Point over there.', 'point', 'nod'],
   ] as const)('keeps ordinary gesture behavior for %s', async (text, gesture, providerGesture) => {
     const { pending, input, thinkingTrigger } = await startChat(text);
     await finishChat(pending, reply(providerGesture, 'happy', 'A friendly response!'), input, thinkingTrigger, gesture);
@@ -153,4 +157,91 @@ describe('App chat to stage gesture integration', () => {
     expect(stage().getAttribute('data-thinking')).toBe('false');
     expect(input.disabled).toBe(false);
   });
+});
+
+
+describe('voice and chat integration', () => {
+  function speechMock() {
+    const spoken: SpeechSynthesisUtterance[] = [];
+    class Utterance {
+      lang = ''; pitch = 1; rate = 1; voice = null;
+      onstart: ((event: SpeechSynthesisEvent) => void) | null = null;
+      onend: ((event: SpeechSynthesisEvent) => void) | null = null;
+      onerror: ((event: SpeechSynthesisErrorEvent) => void) | null = null;
+      constructor(public text: string) {}
+    }
+    const synth = { speak: vi.fn((utterance: SpeechSynthesisUtterance) => spoken.push(utterance)), cancel: vi.fn(), getVoices: vi.fn(() => []) };
+    vi.stubGlobal('SpeechSynthesisUtterance', Utterance);
+    vi.stubGlobal('speechSynthesis', synth);
+    return { synth, spoken };
+  }
+  it('speaks only the final response when enabled and stops mouth movement when stopped', async () => {
+    const { synth, spoken } = speechMock();
+    const { pending, input, thinkingTrigger, onChunk } = await startChat('What is samba?', true);
+    act(() => onChunk('Partial', 'cloud-free-api'));
+    expect(synth.speak).not.toHaveBeenCalled();
+    await finishChat(pending, reply('samba', 'playful', 'Final spoken response.'), input, thinkingTrigger, 'nod');
+    expect(synth.speak).toHaveBeenCalledTimes(1);
+    expect(spoken[0].text).toBe('Final spoken response.');
+    act(() => spoken[0].onstart?.({} as SpeechSynthesisEvent));
+    expect(stage().getAttribute('data-talking')).toBe('true');
+    await userEvent.click(screen.getByRole('button', { name: 'Stop speaking' }));
+    expect(synth.cancel).toHaveBeenCalled();
+    expect(stage().getAttribute('data-talking')).toBe('false');
+    act(() => spoken[0].onstart?.({} as SpeechSynthesisEvent));
+    expect(stage().getAttribute('data-talking')).toBe('false');
+  });
+  it('does not speak when voice is disabled', async () => {
+    const { synth } = speechMock();
+    const { pending, input, thinkingTrigger } = await startChat('Do your samba!');
+    await finishChat(pending, reply('nod', 'happy', 'A dance response.'), input, thinkingTrigger, 'samba');
+    expect(synth.speak).not.toHaveBeenCalled();
+  });
+  it('does not trigger a requested gesture or speak a missing-key error', async () => {
+    const { synth } = speechMock();
+    const { pending, input, thinkingTrigger } = await startChat('Do your samba!', true);
+    await act(async () => { pending.resolve({ ...reply('think', 'surprised', 'Please configure your API key.'), missingKeyPrompt: 'key' }); await pending.promise; });
+    expect(screen.getByText('Please configure your API key.')).toBeTruthy();
+    expectStage('think', 'surprised');
+    expect(trigger()).toBeGreaterThan(thinkingTrigger);
+    expect(synth.speak).not.toHaveBeenCalled();
+    expect(input.disabled).toBe(false);
+  });
+  it('keeps voice independent from disabled character movement', async () => {
+    const { synth, spoken } = speechMock();
+    const { pending, input } = await startChat('Do your samba!', true);
+    await userEvent.click(screen.getByRole('button', { name: 'Disable character animation' }));
+    expect(stage().getAttribute('data-animation')).toBe('false');
+    await act(async () => { pending.resolve(reply('nod', 'happy', 'Voice stays enabled.')); await pending.promise; });
+    expect(input.disabled).toBe(false);
+    expect(stage().getAttribute('data-animation')).toBe('false');
+    expect(synth.speak).toHaveBeenCalledTimes(1);
+    act(() => spoken[0].onstart?.({} as SpeechSynthesisEvent));
+    expect(stage().getAttribute('data-talking')).toBe('true');
+  });
+
+  it('mutes while a response is pending and does not speak it later', async () => {
+    const { synth } = speechMock();
+    const { pending, input } = await startChat('Hello!', true);
+    await userEvent.click(screen.getByRole('button', { name: 'Disable voice' }));
+    await act(async () => { pending.resolve(reply('wave', 'happy', 'Muted answer.')); await pending.promise; });
+    expect(input.disabled).toBe(false);
+    expect(synth.speak).not.toHaveBeenCalled();
+    expect(screen.getByText('Muted answer.')).toBeTruthy();
+  });
+  it('cancels speaking on unmount', async () => {
+    const { synth } = speechMock();
+    const { pending, input, thinkingTrigger } = await startChat('Hello!', true);
+    await finishChat(pending, reply('wave', 'happy', 'Bye for now.'), input, thinkingTrigger, 'wave');
+    const before = synth.cancel.mock.calls.length;
+    cleanup();
+    expect(synth.cancel.mock.calls.length).toBeGreaterThan(before);
+  });
+  it('keeps chat available when browser speech is unavailable', async () => {
+    vi.stubGlobal('speechSynthesis', undefined);
+    const { pending, input, thinkingTrigger } = await startChat('Hello!');
+    expect((screen.getByRole('button', { name: 'Enable voice' }) as HTMLButtonElement).disabled).toBe(true);
+    await finishChat(pending, reply('wave', 'happy', 'Hello without speech.'), input, thinkingTrigger, 'wave');
+  });
+
 });

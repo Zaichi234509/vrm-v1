@@ -11,7 +11,7 @@ export default defineConfig({
     include: ['src/**/__tests__/**/*.test.{ts,tsx}'],
     coverage: {
       provider: 'v8',
-      include: ['src/lib/harness.ts', 'src/lib/hutaoPersona.ts'],
+      include: ['src/lib/harness.ts', 'src/lib/hutaoPersona.ts', 'src/lib/vrm/*.ts', 'src/lib/voice/*.ts'],
       reporter: ['text', 'html'],
     },
   },
