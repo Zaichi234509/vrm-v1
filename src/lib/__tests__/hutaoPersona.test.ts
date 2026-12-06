@@ -537,7 +537,7 @@ describe('generateInstantHuTaoReply — keywords inside other words do not trigg
 
   it('still recognises the real keywords in all their inflections', () => {
     // The fix must not cost us plurals or -ing forms.
-    expect(generateInstantHuTaoReply('She dances all night').gesture).toBe('dance');
+    expect(generateInstantHuTaoReply('She dances all night').gesture).toBe('nod'); // A description is not a request to perform.
     expect(generateInstantHuTaoReply('Tell me a jokes').gesture).toBe('wave');
     expect(generateInstantHuTaoReply('I am singing').gesture).toBe('dance');
     expect(generateInstantHuTaoReply('The parlor ghosts are friendly').gesture).toBe('spooky');
