@@ -257,6 +257,7 @@ async function streamOpenAICompatible(opts: {
   userPrompt: string;
   extraHeaders?: Record<string, string>;
   onUpdate: (rawAcc: string) => void;
+  signal?: AbortSignal;
 }): Promise<string> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -274,6 +275,7 @@ async function streamOpenAICompatible(opts: {
 
   const res = await fetch(opts.url, {
     method: 'POST',
+    signal: opts.signal,
     headers,
     body: JSON.stringify({
       model: opts.model,
@@ -317,6 +319,7 @@ async function streamGeminiFreeApi(opts: {
   history: SimpleMsg[];
   userPrompt: string;
   onUpdate: (rawAcc: string) => void;
+  signal?: AbortSignal;
 }): Promise<string> {
   const contents = [
     ...opts.history.map((m) => ({
@@ -335,6 +338,7 @@ async function streamGeminiFreeApi(opts: {
 
   const res = await fetch(endpoint, {
     method: 'POST',
+    signal: opts.signal,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       systemInstruction: {
@@ -406,8 +410,11 @@ async function streamPuterFreeApi(opts: {
   history: SimpleMsg[];
   userPrompt: string;
   onUpdate: (rawAcc: string) => void;
+  signal?: AbortSignal;
 }): Promise<string> {
+  opts.signal?.throwIfAborted();
   const mod = await import('@heyputer/puter.js');
+  opts.signal?.throwIfAborted();
   const puter = mod.puter ?? mod.default;
 
   const messages = [
@@ -424,6 +431,7 @@ async function streamPuterFreeApi(opts: {
 
   let accumulated = '';
   for await (const part of stream as AsyncIterable<{ text?: string }>) {
+    opts.signal?.throwIfAborted();
     if (part?.text) {
       accumulated += part.text;
       opts.onUpdate(accumulated);
@@ -440,8 +448,10 @@ export async function callFreeCloudApi(
   history: SimpleMsg[],
   userPrompt: string,
   onRawUpdate: (rawAcc: string) => void,
-  systemPrompt: string = HUTAO_SYSTEM_PROMPT
+  systemPrompt: string = HUTAO_SYSTEM_PROMPT,
+  signal?: AbortSignal
 ): Promise<string> {
+  signal?.throwIfAborted();
   const provider = settings.provider;
   const model = settings.modelByProvider[provider];
   const key = settings.apiKeys[provider]?.trim() ?? '';
@@ -454,7 +464,8 @@ export async function callFreeCloudApi(
         systemPrompt,
         history,
         userPrompt,
-        onUpdate: onRawUpdate,
+        onUpdate: (text) => { if (!signal?.aborted) onRawUpdate(text); },
+        signal,
       });
     }
 
@@ -464,7 +475,8 @@ export async function callFreeCloudApi(
         systemPrompt,
         history,
         userPrompt,
-        onUpdate: onRawUpdate,
+        onUpdate: (text) => { if (!signal?.aborted) onRawUpdate(text); },
+        signal,
       });
     }
 
@@ -477,7 +489,8 @@ export async function callFreeCloudApi(
         systemPrompt,
         history,
         userPrompt,
-        onUpdate: onRawUpdate,
+        onUpdate: (text) => { if (!signal?.aborted) onRawUpdate(text); },
+        signal,
       });
     }
 
@@ -492,7 +505,8 @@ export async function callFreeCloudApi(
         systemPrompt,
         history,
         userPrompt,
-        onUpdate: onRawUpdate,
+        onUpdate: (text) => { if (!signal?.aborted) onRawUpdate(text); },
+        signal,
       });
     }
 
@@ -506,7 +520,8 @@ export async function callFreeCloudApi(
         systemPrompt,
         history,
         userPrompt,
-        onUpdate: onRawUpdate,
+        onUpdate: (text) => { if (!signal?.aborted) onRawUpdate(text); },
+        signal,
       });
     }
 
@@ -526,7 +541,8 @@ export async function callFreeCloudApi(
         systemPrompt,
         history,
         userPrompt,
-        onUpdate: onRawUpdate,
+        onUpdate: (text) => { if (!signal?.aborted) onRawUpdate(text); },
+        signal,
       });
     }
 
@@ -542,7 +558,8 @@ export async function callFreeCloudApi(
         systemPrompt,
         history,
         userPrompt,
-        onUpdate: onRawUpdate,
+        onUpdate: (text) => { if (!signal?.aborted) onRawUpdate(text); },
+        signal,
       });
     }
 
@@ -555,7 +572,8 @@ export async function callFreeCloudApi(
         systemPrompt,
         history,
         userPrompt,
-        onUpdate: onRawUpdate,
+        onUpdate: (text) => { if (!signal?.aborted) onRawUpdate(text); },
+        signal,
       });
     }
 
@@ -567,7 +585,8 @@ export async function callFreeCloudApi(
         systemPrompt,
         history,
         userPrompt,
-        onUpdate: onRawUpdate,
+        onUpdate: (text) => { if (!signal?.aborted) onRawUpdate(text); },
+        signal,
       });
     }
 

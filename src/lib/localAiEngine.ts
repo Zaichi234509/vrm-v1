@@ -295,7 +295,8 @@ export class LocalAIEngine {
   async chatStream(
     history: ChatMessage[],
     userPrompt: string,
-    onChunk: (partialCleanText: string, backend: EngineBackend) => void
+    onChunk: (partialCleanText: string, backend: EngineBackend) => void,
+    signal?: AbortSignal
   ): Promise<{
     finalText: string;
     emotion: ReturnType<typeof parseEmotionAndCleanText>['emotion'];
@@ -303,9 +304,12 @@ export class LocalAIEngine {
     backend: EngineBackend;
     providerLabel: string;
     missingKeyPrompt?: string;
+    providerFailure?: boolean;
   }> {
+    signal?.throwIfAborted();
+    let providerFailure = false;
     const recentHistory = history
-      .filter((m) => !m.streaming && m.content.trim().length > 0)
+      .filter((m) => !m.cancelled && !m.streaming && m.content.trim().length > 0)
       .slice(-8)
       .map((m) => ({
         role: m.role as 'user' | 'assistant',
@@ -327,10 +331,12 @@ export class LocalAIEngine {
           userPrompt,
           (rawAcc) => {
             const parsed = parseEmotionAndCleanText(rawAcc);
-            onChunk(parsed.cleanText, 'cloud-free-api');
+            if (!signal?.aborted) onChunk(parsed.cleanText, 'cloud-free-api');
           },
-          composed.systemPrompt
+          composed.systemPrompt,
+          signal
         );
+        signal?.throwIfAborted();
 
         const finalParsed = parseEmotionAndCleanText(rawOutput);
         if (finalParsed.cleanText.trim().length > 0) {
@@ -343,6 +349,8 @@ export class LocalAIEngine {
           };
         }
       } catch (err) {
+        signal?.throwIfAborted();
+        providerFailure = true;
         const msg = err instanceof Error ? err.message : String(err);
         if (msg.startsWith('MISSING_KEY:')) {
           const hint = msg.replace('MISSING_KEY:', '');
@@ -367,10 +375,12 @@ export class LocalAIEngine {
               userPrompt,
               (rawAcc) => {
                 const parsed = parseEmotionAndCleanText(rawAcc);
-                onChunk(parsed.cleanText, 'cloud-free-api');
+                if (!signal?.aborted) onChunk(parsed.cleanText, 'cloud-free-api');
               },
-              composed.systemPrompt
+              composed.systemPrompt,
+              signal
             );
+            signal?.throwIfAborted();
             const parsedBackup = parseEmotionAndCleanText(backupRaw);
             if (parsedBackup.cleanText.trim().length > 0) {
               return {
@@ -382,6 +392,7 @@ export class LocalAIEngine {
               };
             }
           } catch {
+            signal?.throwIfAborted();
             // proceed to instant offline persona below
           }
         }
@@ -410,6 +421,7 @@ export class LocalAIEngine {
 
           let rawAccumulated = '';
           for await (const chunk of chunks) {
+            signal?.throwIfAborted();
             const delta = chunk.choices[0]?.delta?.content ?? '';
             if (delta) {
               rawAccumulated += delta;
@@ -418,6 +430,7 @@ export class LocalAIEngine {
             }
           }
 
+          signal?.throwIfAborted();
           const finalParsed = parseEmotionAndCleanText(rawAccumulated);
           return {
             finalText:
@@ -428,6 +441,8 @@ export class LocalAIEngine {
             providerLabel: 'WebGPU Local AI',
           };
         } catch (err) {
+          signal?.throwIfAborted();
+          providerFailure = true;
           console.warn('WebLLM generation error, falling back:', err);
         }
       }
@@ -437,16 +452,20 @@ export class LocalAIEngine {
           const rawReply = await new Promise<string>((resolve, reject) => {
             const reqId = Math.random().toString(36).slice(2);
             const worker = this.wasmWorker!;
+            const cleanup = () => { worker.removeEventListener('message', onMsg); signal?.removeEventListener('abort', onAbort); };
+            const onAbort = () => { cleanup(); reject(signal?.reason ?? new DOMException('Aborted', 'AbortError')); };
             const onMsg = (e: MessageEvent) => {
               if (e.data?.id !== reqId) return;
-              worker.removeEventListener('message', onMsg);
+              cleanup();
               if (e.data.type === 'result') {
                 resolve(e.data.text);
               } else {
                 reject(new Error(e.data.error || 'WASM inference failed'));
               }
             };
+            signal?.throwIfAborted();
             worker.addEventListener('message', onMsg);
+            signal?.addEventListener('abort', onAbort, { once: true });
             worker.postMessage({
               type: 'generate',
               id: reqId,
@@ -456,7 +475,7 @@ export class LocalAIEngine {
 
           const parsed = parseEmotionAndCleanText(rawReply);
           const text = parsed.cleanText || generateInstantHuTaoReply(userPrompt).text;
-          await this.typewriterStream(text, (partial) => onChunk(partial, 'wasm-transformers'));
+          await this.typewriterStream(text, (partial) => onChunk(partial, 'wasm-transformers'), signal);
           return {
             finalText: text,
             emotion: parsed.emotion,
@@ -465,20 +484,24 @@ export class LocalAIEngine {
             providerLabel: 'WASM Local AI',
           };
         } catch (err) {
+          signal?.throwIfAborted();
+          providerFailure = true;
           console.warn('WASM generation failed:', err);
         }
       }
     }
 
     // PATH C: Built-in Instant Persona Responder (guaranteed fallback if offline)
+    signal?.throwIfAborted();
     const instant = generateInstantHuTaoReply(userPrompt);
-    await this.typewriterStream(instant.text, (partial) => onChunk(partial, 'built-in'));
+    await this.typewriterStream(instant.text, (partial) => onChunk(partial, 'built-in'), signal);
     return {
       finalText: instant.text,
       emotion: instant.emotion,
       gesture: instant.gesture,
       backend: 'built-in',
       providerLabel: 'Built-in Offline Persona',
+      providerFailure,
     };
   }
 
@@ -553,13 +576,20 @@ export class LocalAIEngine {
     return result;
   }
 
-  private async typewriterStream(text: string, onUpdate: (partial: string) => void): Promise<void> {
+  private async typewriterStream(text: string, onUpdate: (partial: string) => void, signal?: AbortSignal): Promise<void> {
     const words = text.split(' ');
     let acc = '';
     for (let i = 0; i < words.length; i++) {
+      signal?.throwIfAborted();
       acc += (i === 0 ? '' : ' ') + words[i];
       onUpdate(acc);
-      await new Promise((r) => setTimeout(r, 22));
+      await new Promise<void>((resolve, reject) => {
+        const done = () => { signal?.removeEventListener('abort', abort); resolve(); };
+        const timer = setTimeout(done, 22);
+        const abort = () => { clearTimeout(timer); signal?.removeEventListener('abort', abort); reject(signal?.reason); };
+        signal?.addEventListener('abort', abort, { once: true });
+        if (signal?.aborted) abort();
+      });
     }
   }
 }

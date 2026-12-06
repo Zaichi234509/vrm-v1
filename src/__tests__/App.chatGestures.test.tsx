@@ -17,10 +17,10 @@ vi.mock('../lib/localAiEngine', () => ({
   },
 }));
 vi.mock('../components/VrmStage', () => ({
-  VrmStage: ({ gesture, emotion, gestureTrigger, isThinking, isTalking, animationsEnabled }: {
-    gesture: HuTaoGesture; emotion: HuTaoEmotion; gestureTrigger: number; isThinking: boolean; isTalking: boolean; animationsEnabled: boolean;
+  VrmStage: ({ gesture, emotion, gestureTrigger, gesturePriority, isThinking, isTalking, animationsEnabled }: {
+    gesture: HuTaoGesture; emotion: HuTaoEmotion; gestureTrigger: number; gesturePriority: number; isThinking: boolean; isTalking: boolean; animationsEnabled: boolean;
   }) => <div data-testid="vrm-stage" data-gesture={gesture} data-emotion={emotion}
-    data-trigger={gestureTrigger} data-thinking={String(isThinking)} data-talking={String(isTalking)} data-animation={String(animationsEnabled)} />,
+    data-trigger={gestureTrigger} data-priority={gesturePriority} data-thinking={String(isThinking)} data-talking={String(isTalking)} data-animation={String(animationsEnabled)} />,
 }));
 vi.mock('../components/ApiSettingsModal', () => ({ ApiSettingsModal: () => null }));
 vi.mock('../components/HarnessLabModal', () => ({ HarnessLabModal: () => null }));
@@ -115,6 +115,7 @@ describe('App chat to stage gesture integration', () => {
   ] as const)('prioritises the explicit request %s', async (text, gesture, providerGesture) => {
     const { pending, input, thinkingTrigger } = await startChat(text);
     await finishChat(pending, reply(providerGesture, 'happy', 'Here is my performance!'), input, thinkingTrigger, gesture);
+    expect(stage().getAttribute('data-priority')).toBe('100');
   });
   it('prioritises a cheer when samba is discussed', async () => {
     const { pending, input, thinkingTrigger } = await startChat('Do a cheer for the crowd while we discuss samba.');
@@ -133,6 +134,7 @@ describe('App chat to stage gesture integration', () => {
   it('retains the existing provider gesture policy for unrelated conversation', async () => {
     const { pending, input, thinkingTrigger } = await startChat('Tell me something interesting.');
     await finishChat(pending, reply('dance', 'happy', 'Here is something interesting!'), input, thinkingTrigger, 'dance');
+    expect(stage().getAttribute('data-priority')).toBe('60');
   });
   it('shows streamed text then replaces it with one final message and stage update', async () => {
     const { pending, input, thinkingTrigger, onChunk } = await startChat('What is samba?');
@@ -244,4 +246,85 @@ describe('voice and chat integration', () => {
     await finishChat(pending, reply('wave', 'happy', 'Hello without speech.'), input, thinkingTrigger, 'wave');
   });
 
+});
+
+describe('stop generating', () => {
+  it('aborts streaming, ignores late updates, and allows a new message immediately', async () => {
+    const first = await startChat('Do your samba!');
+    const signal = mocks.chatStream.mock.calls[0][3] as AbortSignal;
+    expect(signal).toBeInstanceOf(AbortSignal);
+    act(() => first.onChunk('Partial unwanted answer', 'cloud-free-api'));
+    expect(screen.getByText('Partial unwanted answer')).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'Stop generating' }));
+    expect(signal.aborted).toBe(true);
+    expect(first.input.disabled).toBe(false);
+    expect(screen.queryByText('Partial unwanted answer')).toBeNull();
+    expect(screen.getByText(/Generation stopped/)).toBeTruthy();
+    expectStage('idle', 'neutral');
+    const stoppedTrigger = trigger();
+    expect(stoppedTrigger).toBeGreaterThan(first.thinkingTrigger);
+    const second = deferred<Result>();
+    mocks.chatStream.mockImplementationOnce(() => second.promise);
+    await userEvent.type(first.input, 'Hello again!');
+    await userEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    expect(mocks.chatStream).toHaveBeenCalledTimes(2);
+    const secondTrigger = trigger();
+    act(() => first.onChunk('Late partial', 'cloud-free-api'));
+    await act(async () => { first.pending.resolve(reply('samba', 'happy', 'Late result')); await first.pending.promise; });
+    expect(screen.queryByText('Late partial')).toBeNull();
+    expect(screen.queryByText('Late result')).toBeNull();
+    expect(trigger()).toBe(secondTrigger);
+    expect(first.input.disabled).toBe(true);
+    const history = mocks.chatStream.mock.calls[1][0] as Array<{ content: string; cancelled?: boolean }>;
+    expect(history.some((m) => m.content === 'Do your samba!' && m.cancelled)).toBe(true);
+    await act(async () => { second.resolve(reply('wave', 'happy', 'Hello again, friend!')); await second.promise; });
+    expect(screen.getByText('Hello again, friend!')).toBeTruthy();
+    expectStage('wave', 'happy');
+  });
+  it('aborts the active request when the component unmounts', async () => {
+    const { pending, onChunk } = await startChat('Do your samba!');
+    const signal = mocks.chatStream.mock.calls[0][3] as AbortSignal;
+    cleanup();
+    expect(signal.aborted).toBe(true);
+    act(() => onChunk('Late after unmount', 'cloud-free-api'));
+    await act(async () => { pending.resolve(reply('samba', 'happy', 'Too late.')); await pending.promise; });
+    expect(screen.queryByText('Too late.')).toBeNull();
+  });
+  it('stop generating also cancels any speech without invoking provider failure', async () => {
+    const synth = { speak: vi.fn(), cancel: vi.fn(), getVoices: vi.fn(() => []) };
+    vi.stubGlobal('speechSynthesis', synth);
+    vi.stubGlobal('SpeechSynthesisUtterance', class { constructor(public text: string) {} });
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { pending } = await startChat('Hello!', true);
+    const before = synth.cancel.mock.calls.length;
+    await userEvent.click(screen.getByRole('button', { name: 'Stop generating' }));
+    expect(synth.cancel.mock.calls.length).toBeGreaterThan(before);
+    await act(async () => { pending.reject(new DOMException('Aborted', 'AbortError')); try { await pending.promise; } catch { /* expected */ } });
+    expect(error).not.toHaveBeenCalled();
+    expect(screen.queryByText(/little spirit tangled my thoughts/)).toBeNull();
+  });
+  it('stop speaking does not abort an active generation', async () => {
+    const synth = { speak: vi.fn(), cancel: vi.fn(), getVoices: vi.fn(() => []) };
+    vi.stubGlobal('speechSynthesis', synth);
+    vi.stubGlobal('SpeechSynthesisUtterance', class { constructor(public text: string) {} });
+    const { pending, input } = await startChat('Hello!', true);
+    const signal = mocks.chatStream.mock.calls[0][3] as AbortSignal;
+    await userEvent.click(screen.getByRole('button', { name: 'Stop speaking' }));
+    expect(signal.aborted).toBe(false);
+    expect(input.disabled).toBe(true);
+    await act(async () => { pending.resolve(reply('wave', 'happy', 'Still generating.')); await pending.promise; });
+    expect(screen.getByText('Still generating.')).toBeTruthy();
+  });
+});
+
+describe('failed provider fallback', () => {
+  it('shows the offline fallback without performing the failed request', async () => {
+    const { pending, input, thinkingTrigger } = await startChat('Do your samba!');
+    const fallback = { ...reply('samba', 'happy', 'Offline fallback is available.'), backend: 'built-in' as const, providerFailure: true };
+    await act(async () => { pending.resolve(fallback); await pending.promise; });
+    expect(screen.getByText('Offline fallback is available.')).toBeTruthy();
+    expectStage('think', 'happy');
+    expect(trigger()).toBeGreaterThan(thinkingTrigger);
+    expect(input.disabled).toBe(false);
+  });
 });

@@ -7,12 +7,14 @@ import type { CameraPreset, HuTaoEmotion, HuTaoGesture } from '../types';
 import { VrmExpressionController } from '../lib/vrm/vrmExpressionController';
 import { VrmGestureController } from '../lib/vrm/vrmGestureController';
 import { loadVrmModel } from '../lib/vrm/vrmLoader';
+import { inspectRig, supportsGesture, type RigCapabilities } from '../lib/vrm/rigCapabilities';
 
 interface VrmStageProps {
   vrmUrl: string;
   emotion: HuTaoEmotion;
   gesture: HuTaoGesture;
   gestureTrigger: number;
+  gesturePriority?: number;
   isTalking: boolean;
   isThinking: boolean;
   animationsEnabled?: boolean;
@@ -137,6 +139,7 @@ export function VrmStage({
   emotion,
   gesture,
   gestureTrigger,
+  gesturePriority = 0,
   isTalking,
   isThinking,
   animationsEnabled = true,
@@ -147,6 +150,7 @@ export function VrmStage({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [loadProgress, setLoadProgress] = useState<number>(0);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [rigWarning, setRigWarning] = useState<string | null>(null);
   const [isModelLoaded, setIsModelLoaded] = useState(false);
 
   // Reactive refs consumed inside the 60fps Three.js loop
@@ -212,12 +216,12 @@ export function VrmStage({
   }, [emotion]);
 
   useEffect(() => {
-    gestureRef.current.start(gesture, performance.now() / 1000);
-    if (gesture !== 'idle' && animationsEnabledRef.current) {
+    const accepted = gestureRef.current.start(gesture, performance.now() / 1000, gesturePriority);
+    if (accepted && gesture !== 'idle' && animationsEnabledRef.current) {
       const stageY = BASE_STAGE_ELEVATION + elevationOffsetRef.current;
       spawnBurstRef.current?.(stageY + 0.95);
     }
-  }, [gesture, gestureTrigger]);
+  }, [gesture, gestureTrigger, gesturePriority]);
 
   useEffect(() => {
     talkingRef.current = isTalking;
@@ -262,6 +266,7 @@ export function VrmStage({
 
     let disposed = false;
     let currentVrm: VRM | null = null;
+    let rigCapabilities: RigCapabilities | null = null;
     const reducedMotion =
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -687,6 +692,7 @@ export function VrmStage({
     loader.register((parser) => new VRMLoaderPlugin(parser));
 
     setLoadError(null);
+    setRigWarning(null);
     setIsModelLoaded(false);
     setLoadProgress(0);
 
@@ -740,6 +746,11 @@ export function VrmStage({
         };
 
         currentVrm = vrm;
+        rigCapabilities = inspectRig(vrm.humanoid);
+        if (!rigCapabilities.hips || !rigCapabilities.head) {
+          console.warn('VRM rig is missing hips or head; some movements are unavailable.');
+          setRigWarning('This model is missing key bones; some movements are unavailable.');
+        }
         setIsModelLoaded(true);
         setLoadProgress(100);
         spawnBurst(stageY + headLocalY * 0.85);
@@ -980,8 +991,19 @@ export function VrmStage({
         let headRy = (Math.sin(elapsed * 0.75) * 0.045 - pointerNDC.x * 0.2) * motionScale;
         let headRz = secondaryLag * 0.045;
 
-        // Thinking state pose (right hand raised forward to chin, curious head tilt)
-        if (thinkingRef.current && animationsEnabledRef.current) {
+        const activeGesture = gestureRef.current.state(performance.now() / 1000);
+        let gType = animationsEnabledRef.current ? activeGesture.type : 'idle';
+        if (gType !== 'idle' && rigCapabilities && !supportsGesture(rigCapabilities, gType)) {
+          console.warn(`VRM cannot perform ${gType}: required bones are missing.`);
+          setRigWarning(`This model cannot perform ${gType}: required bones are missing.`);
+          gestureRef.current.cancel();
+          gType = 'idle';
+        }
+        const gDur = activeGesture.duration;
+        const gElapsed = activeGesture.elapsed;
+
+        // A thinking pose must not overlay an active higher-priority gesture.
+        if (thinkingRef.current && animationsEnabledRef.current && (gType === 'idle' || gType === 'think')) {
           headRz = 0.14 + Math.sin(elapsed * 2.6) * 0.03;
           headRx = -0.06;
           rUpperRx = 0.55;
@@ -993,11 +1015,6 @@ export function VrmStage({
         }
 
         // --- Active Choreographed Gestures (`animation-principles`: Anticipation -> Overshoot Action -> Follow-Through) ---
-        const activeGesture = gestureRef.current.state(performance.now() / 1000);
-        const gType = animationsEnabledRef.current ? activeGesture.type : 'idle';
-        const gDur = activeGesture.duration;
-        const gElapsed = activeGesture.elapsed;
-
         if (gType !== 'idle' && gElapsed >= 0 && gElapsed < gDur) {
           const p = gElapsed / gDur;
           const env = actionEnvelope(gElapsed, gDur, 0.18, 0.28);
@@ -1539,6 +1556,7 @@ export function VrmStage({
         </div>
       )}
 
+      {rigWarning && !loadError && <div role="status" className="absolute bottom-2 left-2 z-20 max-w-xs rounded-xl bg-stone-950/90 p-2 text-xs text-amber-200">{rigWarning}</div>}
       {loadError && (
         <div className="absolute inset-0 z-20 flex items-center justify-center p-6">
           <div className="max-w-sm rounded-2xl border border-rose-500/40 bg-stone-950/90 p-5 text-center text-sm text-rose-200 shadow-xl">

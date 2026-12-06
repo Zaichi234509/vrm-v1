@@ -21,6 +21,8 @@ export const GESTURE_DURATIONS: Record<HuTaoGesture, number> = {
   samba: 5.8,
 };
 
+export const GESTURE_PRIORITY = { idle: 10, thinking: 20, provider: 60, context: 80, user: 100 } as const;
+
 /** One active choreography at a time. Equal priority replaces; lower priority is rejected. */
 export class VrmGestureController {
   private active: { type: HuTaoGesture; start: number; priority: number } | null = null;

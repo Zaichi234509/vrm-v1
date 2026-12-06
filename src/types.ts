@@ -29,6 +29,8 @@ export type HuTaoGesture =
 export type CameraPreset = 'portrait' | 'upper' | 'full';
 
 export interface ChatMessage {
+  /** Cancelled user prompts remain visible but are excluded from provider history. */
+  cancelled?: boolean;
   id: string;
   role: 'user' | 'assistant';
   content: string;
