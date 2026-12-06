@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import {
   HARNESS_COMPONENTS,
+  SCORING_VERSION,
   listProbeTasks,
   type HarnessEvent,
   type HarnessMemory,
@@ -72,6 +73,8 @@ export function HarnessLabModal({
   }, [events]);
 
   const lastRun = memory.lastRun;
+  // Scores are only comparable within the same scoring model.
+  const staleScores = Boolean(lastRun) && lastRun!.scoringVersion !== SCORING_VERSION;
   const progress = useMemo(() => {
     const last = events[events.length - 1];
     if (!last) return { done: 0, total: 0 };
@@ -203,6 +206,14 @@ export function HarnessLabModal({
                   <p className="font-display text-xl font-bold text-stone-200">{memory.runs}</p>
                 </div>
               </div>
+
+              {staleScores && (
+                <p className="rounded-xl border border-sky-400/25 bg-sky-500/[0.08] p-3 text-[11px] leading-relaxed text-sky-100/85">
+                  These scores were measured with an older scoring model (before the
+                  minimum-substance rule), so they are not comparable with a new run. Your
+                  learned rules are untouched — run again for fresh numbers.
+                </p>
+              )}
 
               <p className="rounded-xl border border-amber-400/20 bg-amber-500/[0.07] p-3 text-[11px] leading-relaxed text-amber-100/80">
                 This runs Harness²&apos;s loop against your live provider. It probes {PROBE_TOTAL}{' '}

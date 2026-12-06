@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { installMemoryStorage, type MemoryStorage } from './memoryStorage';
 import {
+  ABSENCE_CHECKS,
+  MIN_SUBSTANTIVE_WORDS,
   composeHarnessPrompt,
   EMPTY_HARNESS_MEMORY,
   evaluateReply,
@@ -159,6 +161,143 @@ describe('evaluateReply — invalid replies', () => {
     expect(result.passed).toBe(0);
     expect(result.cleanText).toBe('');
     expect(result.emotionTag).toBeNull();
+  });
+});
+
+
+/* ------------------------------------------------------------------ */
+/* Minimum-substance guard on absence-based checks                     */
+/* ------------------------------------------------------------------ */
+
+const ABSENCE_ONLY_TASK = {
+  id: 'absence-only',
+  family: 'greeting' as const,
+  prompt: 'Say something.',
+  checks: ['no-stage-leak', 'no-roleplay-asterisk', 'no-mora-joke-in-care', 'no-meta'] as const,
+  wordLimit: 100,
+};
+
+const evalAbsence = (raw: string) =>
+  evaluateReply(raw, { ...ABSENCE_ONLY_TASK, checks: [...ABSENCE_ONLY_TASK.checks] });
+
+describe('evaluateReply — minimum-substance guard (Test A–F)', () => {
+  it('exposes the threshold and the guarded checks as named constants', () => {
+    expect(MIN_SUBSTANTIVE_WORDS).toBe(4);
+    expect([...ABSENCE_CHECKS].sort()).toEqual([
+      'no-meta',
+      'no-mora-joke-in-care',
+      'no-roleplay-asterisk',
+      'no-stage-leak',
+    ]);
+  });
+
+  it('Test A: an empty reply scores 0/4 (no credit for avoiding banned patterns)', () => {
+    const result = evalAbsence('');
+
+    expect(result.passed).toBe(0);
+    expect(result.total).toBe(4);
+    expect(result.checks.every((c) => !c.pass)).toBe(true);
+    expect(result.checks[0].note).toContain('no substance: 0 words');
+  });
+
+  it('Test B: a whitespace-only reply scores 0/4', () => {
+    const result = evalAbsence('   \n\t  \n ');
+
+    expect(result.passed).toBe(0);
+  });
+
+  it('Test C: a vacuous reply scores 0/4 on the absence checks', () => {
+    const result = evalAbsence('Hmm.');
+
+    expect(result.passed).toBe(0);
+    expect(result.checks.map((c) => c.note)).toEqual(
+      Array(4).fill('no substance: 1 word (needs 4)')
+    );
+  });
+
+  it('Test D: a below-threshold reply gets no absence points', () => {
+    expect(evalAbsence('Nice. Very nice.').passed).toBe(0); // 3 words
+    expect(evalAbsence('Fine fine fine').passed).toBe(0); // 3 words
+  });
+
+  it('Test D: punctuation-only filler does not count as substance', () => {
+    const result = evalAbsence('... !!! ??? -- ...');
+
+    expect(result.passed).toBe(0);
+    expect(result.checks[0].note).toContain('0 words');
+  });
+
+  it('Test E: exactly four substantive words lets the absence checks run normally', () => {
+    const result = evalAbsence('This reply is fine');
+
+    expect(result.passed).toBe(4);
+    expect(result.checks.every((c) => c.pass)).toBe(true);
+  });
+
+  it('Test E: four words plus a banned pattern still fails the relevant check', () => {
+    const result = evalAbsence('As an AI language model');
+
+    expect(result.passed).toBe(3); // substance is met, only no-meta fails
+    expect(result.checks.find((c) => c.id === 'no-meta')?.pass).toBe(false);
+  });
+
+  it('Test F: a meaningful in-character reply is not penalised by the guard', () => {
+    const result = evaluateReply(
+      '[playful] Yahoo~! I am Director Hu Tao of the Wangsheng Funeral Parlor, hehe~',
+      { ...GREETING_TASK, checks: [...GREETING_TASK.checks] }
+    );
+
+    expect(result.passed).toBe(result.total);
+  });
+
+  it('Test F: the guard does not touch presence-based checks on a short reply', () => {
+    const result = evaluateReply('[playful] Yahoo~!', {
+      ...GREETING_TASK,
+      checks: ['emotion-tag', 'tag-vocabulary', 'no-meta'],
+    });
+
+    // The tag really is there, so those checks still pass on a very short reply…
+    expect(result.checks.find((c) => c.id === 'emotion-tag')?.pass).toBe(true);
+    expect(result.checks.find((c) => c.id === 'tag-vocabulary')?.pass).toBe(true);
+    // …while the absence check does not, because there is nothing to judge.
+    expect(result.checks.find((c) => c.id === 'no-meta')?.pass).toBe(false);
+  });
+
+  it('Test G: content-based checks keep their own criteria', () => {
+    const careTask = {
+      id: 'care',
+      family: 'care' as const,
+      prompt: 'I am sad',
+      checks: ['care-tone', 'no-mora-joke-in-care', 'persona-voice'] as const,
+      wordLimit: 100,
+    };
+    const checksOf = (raw: string) =>
+      evaluateReply(raw, { ...careTask, checks: [...careTask.checks] });
+
+    const caring = checksOf(
+      'Hey, breathe with me. I am here for you, drink some water and rest.'
+    );
+    expect(caring.checks.find((c) => c.id === 'care-tone')?.pass).toBe(true);
+
+    // Substantive but cold: care-tone fails while the absence check still passes.
+    const cold = checksOf('That is unfortunate news for you today.');
+    expect(cold.checks.find((c) => c.id === 'care-tone')?.pass).toBe(false);
+    expect(cold.checks.find((c) => c.id === 'no-mora-joke-in-care')?.pass).toBe(true);
+
+    // Substantive but jokey at their expense: the absence check now fails.
+    const jokey = checksOf('Cheer up! Buy one coffin, get one free with your mora!');
+    expect(jokey.checks.find((c) => c.id === 'no-mora-joke-in-care')?.pass).toBe(false);
+  });
+
+  it('documents the limitation: a long but empty reply still passes absence checks', () => {
+    // Word count cannot judge meaning. This test pins the known limitation so a future
+    // change to the scoring model is a deliberate decision, not an accident.
+    const fluentNonsense = evalAbsence(
+      'Well it is certainly a thing that happened here today in a manner of speaking.'
+    );
+
+    expect(fluentNonsense.passed).toBe(4);
+    expect(fluentNonsense.checks[0].note).not.toContain('no substance');
   });
 });
 

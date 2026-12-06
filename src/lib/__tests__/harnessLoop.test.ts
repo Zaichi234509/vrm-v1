@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   EMPTY_HARNESS_MEMORY,
+  SCORING_VERSION,
   listProbeTasks,
   loadHarnessMemory,
   runHarnessLoop,
@@ -546,5 +547,81 @@ describe('runHarnessLoop — respects the harness enable switch', () => {
     });
 
     expect(result.memory.enabled).toBe(true);
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* Test H — scoring change does not break the loop's own behaviour      */
+/* ------------------------------------------------------------------ */
+
+describe('runHarnessLoop — Test H: scoring version and loop behaviour', () => {
+  it('stamps the scoring version on every new run summary', async () => {
+    const result = await runHarnessLoop({
+      generate: makeGenerator({ shouldPass: () => true }).generate,
+      memory: cleanMemory(),
+      providerLabel: 'FakeProvider',
+    });
+
+    expect(result.summary!.scoringVersion).toBe(SCORING_VERSION);
+    expect(loadHarnessMemory().lastRun?.scoringVersion).toBe(SCORING_VERSION);
+  });
+
+  it('keeps lessons learned under an older scoring model', async () => {
+    const legacy = {
+      id: 'legacy-1',
+      component: 'subagents' as const,
+      label: 'Care-mode subagent',
+      instruction: 'Name the feeling.',
+      families: ['care' as const],
+      evidence: ['care-tone' as const],
+      gain: 0.3,
+      createdAt: 1,
+    };
+    storage.setItem(
+      'hutao.harness.v1',
+      JSON.stringify({
+        enabled: true,
+        lessons: [legacy],
+        runs: 2,
+        lastRun: { at: 1, providerLabel: 'Old', baseline: 0.9, composed: 0.95 },
+      })
+    );
+
+    const result = await runHarnessLoop({
+      generate: makeGenerator({ shouldPass: () => true }).generate,
+      memory: loadHarnessMemory(),
+      providerLabel: 'FakeProvider',
+    });
+
+    // The historic lesson survives; only the run metadata is replaced.
+    expect(result.memory.lessons.map((l) => l.label)).toEqual(['Care-mode subagent']);
+    expect(result.memory.runs).toBe(3);
+    expect(loadHarnessMemory().lessons).toHaveLength(1);
+  });
+
+  it('does not accept a patch for a vacuous model that dodges every banned pattern', async () => {
+    // One word plus a tag: previously this earned absence-check points on 4 checks.
+    const result = await runHarnessLoop({
+      generate: async () => '[playful] Hmm.',
+      memory: cleanMemory(),
+      providerLabel: 'Vacuous',
+      maxCandidates: 3,
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.memory.lessons).toEqual([]);
+    expect(result.summary!.accepted).toEqual([]);
+  });
+
+  it('still accepts a patch for a model that only obeys when instructed', async () => {
+    const result = await runHarnessLoop({
+      generate: makeGenerator({ shouldPass: obeysTagContract }).generate,
+      memory: cleanMemory(),
+      providerLabel: 'FakeProvider',
+      maxCandidates: 1,
+    });
+
+    expect(result.memory.lessons).toHaveLength(1);
+    expect(result.summary!.accepted).toHaveLength(1);
   });
 });

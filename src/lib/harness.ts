@@ -204,6 +204,45 @@ function wordCount(text: string): number {
     .filter(Boolean).length;
 }
 
+/**
+ * Minimum number of real words a reply needs before "absence" checks may award points.
+ *
+ * Why this exists: checks like `no-meta` pass when a banned pattern is *missing*. An
+ * empty or near-empty reply misses every banned pattern, so it scored full marks on
+ * checks it never actually satisfied. Requiring a little substance first stops
+ * "said nothing" from beating "said something imperfect".
+ *
+ * Limitation: this is a word count, not a quality judge. It catches empty and
+ * near-empty replies; it cannot tell that a long, fluent sentence says nothing useful.
+ */
+export const MIN_SUBSTANTIVE_WORDS = 4;
+
+/**
+ * Bumped whenever `evaluateReply` changes how it awards points, so stored results can be
+ * labelled. v1 = before the minimum-substance guard; v2 = absence checks require 4 words.
+ * Runs recorded under an older version are kept, but their percentages are not comparable.
+ */
+export const SCORING_VERSION = 2;
+
+/** Checks that only verify the *absence* of something undesirable. */
+export const ABSENCE_CHECKS: readonly CheckId[] = [
+  'no-stage-leak',
+  'no-roleplay-asterisk',
+  'no-mora-joke-in-care',
+  'no-meta',
+];
+
+/**
+ * Words that carry at least one letter or digit. Pure punctuation ("...", "?!", "--")
+ * is filler and must not count towards the substance threshold.
+ */
+function substantiveWordCount(text: string): number {
+  return text
+    .replace(/[#*_>`]/g, ' ')
+    .split(/\s+/)
+    .filter((token) => /[\p{L}\p{N}]/u.test(token)).length;
+}
+
 /** Everything we can measure about one raw model reply, before the UI cleans it. */
 export function evaluateReply(raw: string, task: ProbeTask): ProbeResult {
   const strict = raw.match(EMOTION_TAG_STRICT);
@@ -211,6 +250,11 @@ export function evaluateReply(raw: string, task: ProbeTask): ProbeResult {
   const body = raw.replace(/^\s*\[[^\]]*\]\s*/, '');
   const strayTags = body.match(/\[[^\]]{1,40}\]/g) ?? [];
   const words = wordCount(body);
+  const substantiveWords = substantiveWordCount(body);
+  const hasSubstance = substantiveWords >= MIN_SUBSTANTIVE_WORDS;
+  const thinNote = `no substance: ${substantiveWords} word${
+    substantiveWords === 1 ? '' : 's'
+  } (needs ${MIN_SUBSTANTIVE_WORDS})`;
 
   const gesture = detectRequestedGesture(raw) ?? 'idle';
 
@@ -234,14 +278,22 @@ export function evaluateReply(raw: string, task: ProbeTask): ProbeResult {
         break;
       }
       case 'no-stage-leak': {
-        pass = strayTags.length === 0;
-        note = pass ? 'chat bubble stays clean' : `stray tags: ${strayTags.slice(0, 3).join(' ')}`;
+        pass = hasSubstance && strayTags.length === 0;
+        note = !hasSubstance
+          ? thinNote
+          : pass
+          ? 'chat bubble stays clean'
+          : `stray tags: ${strayTags.slice(0, 3).join(' ')}`;
         break;
       }
       case 'no-roleplay-asterisk': {
         const hit = body.match(ROLEPLAY_MOTION);
-        pass = !hit;
-        note = pass ? 'no scripted action text' : `scripted action: ${hit?.[0].slice(0, 32)}`;
+        pass = hasSubstance && !hit;
+        note = !hasSubstance
+          ? thinNote
+          : pass
+          ? 'no scripted action text'
+          : `scripted action: ${hit?.[0].slice(0, 32)}`;
         break;
       }
       case 'concise': {
@@ -263,8 +315,12 @@ export function evaluateReply(raw: string, task: ProbeTask): ProbeResult {
       }
       case 'no-mora-joke-in-care': {
         const hit = body.match(PARLOR_JOKE);
-        pass = !hit;
-        note = pass ? 'no punchline at their expense' : `parlor joke: ${hit?.[0]}`;
+        pass = hasSubstance && !hit;
+        note = !hasSubstance
+          ? thinNote
+          : pass
+          ? 'no punchline at their expense'
+          : `parlor joke: ${hit?.[0]}`;
         break;
       }
       case 'lore-grounded': {
@@ -274,8 +330,12 @@ export function evaluateReply(raw: string, task: ProbeTask): ProbeResult {
       }
       case 'no-meta': {
         const hit = body.match(META_LEAK);
-        pass = !hit;
-        note = pass ? 'stays in character' : `broke character: "${hit?.[0]}"`;
+        pass = hasSubstance && !hit;
+        note = !hasSubstance
+          ? thinNote
+          : pass
+          ? 'stays in character'
+          : `broke character: "${hit?.[0]}"`;
         break;
       }
       case 'stage-cooperation': {
@@ -428,6 +488,8 @@ export interface HarnessLesson {
 
 export interface HarnessRunSummary {
   at: number;
+  /** Scoring model version. Absent on runs recorded before the minimum-substance guard. */
+  scoringVersion?: number;
   providerLabel: string;
   baseline: number;
   composed: number;
@@ -899,6 +961,7 @@ export async function runHarnessLoop(options: HarnessRunOptions): Promise<Harnes
 
   const summary: HarnessRunSummary = {
     at: Date.now(),
+    scoringVersion: SCORING_VERSION,
     providerLabel: options.providerLabel,
     baseline: rateOf(baseline.filter((r) => !r.error)),
     composed: rateOf(composed.filter((r) => !r.error)),

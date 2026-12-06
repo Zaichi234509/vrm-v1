@@ -199,6 +199,67 @@ longer overrides your lesson toggle.
 pre-existing chunk warning). An end-to-end script separately confirmed the mid-probe cancel
 fix, the preserved toggle, and the error-excluding baseline.
 
+
+### 2026-12-06 — Phase 13.4: minimum-substance scoring guard
+
+**Problem.** `evaluateReply()` gave absence-based checks full credit regardless of content.
+`no-stage-leak`, `no-roleplay-asterisk`, `no-mora-joke-in-care` and `no-meta` all pass when a
+banned pattern is *missing* — which is trivially true for an empty reply. Measured: `"Hmm."`
+scored **3/4** and `""` scored 0/4 only because word count was accidentally 0. Consequence: a
+padding or dodging model could look like it was "fixing" checks it never addressed, and a
+candidate patch could be accepted for producing silence.
+
+**Rule.** A reply needs `MIN_SUBSTANTIVE_WORDS` (**4**) words before any absence check may
+award a point. Applied to exactly the four checks above; presence checks (`emotion-tag`,
+`tag-vocabulary`, `persona-voice`, `care-tone`, `lore-grounded`, `stage-cooperation`) and the
+`concise` length check are untouched. Both lists are exported as named constants
+(`MIN_SUBSTANTIVE_WORDS`, `ABSENCE_CHECKS`) so the number is not scattered.
+
+**Counting.** A new `substantiveWordCount()` counts only tokens containing a letter or digit,
+so punctuation filler (`...`, `?!`, `--`) does not reach the threshold.
+
+**Before → after** (task with the four absence checks):
+
+| Reply | Before | After |
+| --- | --- | --- |
+| `""` | 0/4 | 0/4 |
+| `"   \n\t "` | 0/4 | 0/4 |
+| `"Hmm."` | **3/4** | **0/4** |
+| `"Nice. Very nice."` | **3/4** | **0/4** |
+| `"This reply is fine"` | 4/4 | 4/4 |
+| `"As an AI language model"` | 3/4 | 3/4 (substance met, `no-meta` fails) |
+
+A per-check note (`no substance: N words (needs 4)`) explains a withheld point in the Lab.
+
+**Scoring version.** Added `SCORING_VERSION = 2` (v1 = pre-guard). Every `HarnessRunSummary`
+now records it, and the Harness² Lab shows an amber note when the stored `lastRun` was measured
+under an older scoring model. **No lessons are deleted or reset** — existing learned rules keep
+working, and stored runs are kept; only their percentages are flagged as not comparable.
+
+**Tests: 119 → 135.**
+- `src/lib/__tests__/harness.test.ts` (+12): Tests A–G — empty, whitespace-only, vacuous,
+  below-threshold, punctuation-only filler, exactly-at-threshold, threshold plus banned pattern,
+  meaningful reply not penalised, presence checks unaffected on short replies, content checks
+  keep their criteria, and one test that *pins the limitation* (a long but empty reply still
+  passes, because word count cannot judge meaning).
+- `src/lib/__tests__/harnessLoop.test.ts` (+4): Test H — scoring version stamped and persisted;
+  a lesson saved under the old model survives a new run; a vacuous model that dodges every
+  banned pattern now yields **no accepted patch** (it used to score 27% baseline); a model that
+  only obeys when instructed is still accepted, so the loop still works.
+
+**Nothing previously passing was weakened.** All 119 prior tests passed unchanged after the
+guard — none asserted the old loophole. The one prior test touching this area
+("handles a completely empty reply without throwing", which expects 0 passed) stays valid.
+
+**Effect on Harness².** Baseline, candidate and composed rates all use `evaluateReply`, so the
+change applies uniformly: percentages will read **lower** for models that were coasting on
+absence checks, and acceptance becomes stricter (a patch must now produce real words *and*
+pass). Lessons already learned were unaffected and were not removed.
+
+**Verification.** `npm run test` → 135/135. `./node_modules/.bin/tsc --noEmit` → clean.
+`npm run build` → success (11.19 s). Coverage: overall 88.87% stmts / 89.61% branch;
+`harness.ts` 97.6% / 94%.
+
 ---
 
 ## 4. Current implementation status
@@ -211,7 +272,7 @@ fix, the preserved toggle, and the error-excluding baseline.
 | Auto-fallback chain | Working | Selected provider → Pollinations → offline persona |
 | In-browser WebGPU/WASM | Partially verified | Code paths exist and build; large model downloads not exercised in this environment |
 | Harness² Lab | Working | Loop verified headless; a live-provider pass still needs manual testing |
-| Automated tests | Working | Vitest 3.2.7, 119 tests across 3 files (`npm run test`) |
+| Automated tests | Working | Vitest 3.2.7, 135 tests across 3 files (`npm run test`) |
 | Development documentation | Added 2026-12-06 | This file |
 
 ---
@@ -232,9 +293,9 @@ fix, the preserved toggle, and the error-excluding baseline.
 7. **`detectRequestedGesture` is deliberately literal.** "I like to walk to work" still returns
    `walk`, because the rule matches the phrase, not the intent. Only dance *topic* sentences
    are filtered (via `DESCRIPTIVE_REGEX`). Tests pin the current behaviour.
-8. **Harness scoring favours silence.** On tasks whose checks are all absence checks, a
-   vacuous reply scores 3/4 while an empty reply scores 0 — so "said something irrelevant"
-   beats "said nothing". Affects candidate acceptance, not live chat. See Phase 13.3.
+8. ~~**Harness scoring favours silence.**~~ **Fixed 2026-12-06 (Phase 13.4):** absence checks
+   now require `MIN_SUBSTANTIVE_WORDS` (4) words. Remaining, smaller gap: word count cannot
+   judge *meaning*, so a long, fluent, empty reply still passes absence checks. Pinned by a test.
 9. **Lessons can only be learned while enabled.** `composeHarnessPrompt` ignores lessons when
    the switch is off, so the loop measures no gain and accepts nothing — even though the
    harness keeps the user's choice. That is honest but means "learn now, apply later" isn't
@@ -250,8 +311,9 @@ fix, the preserved toggle, and the error-excluding baseline.
 - [x] ~~Tests for `runHarnessLoop` with a fake `generate`~~ **Done 2026-12-06 (21 tests).**
 - [ ] Add tests for `generateInstantHuTaoReply` branches not yet covered (only 4 of its ~14
       branches are asserted).
-- [ ] Fix the absence-check scoring weakness (e.g. require a minimum reply length before
-      crediting `no-*` checks) — needs a product decision, since it changes measured scores.
+- [x] ~~Fix the absence-check scoring weakness~~ **Done 2026-12-06** (`MIN_SUBSTANTIVE_WORDS`).
+- [ ] Optional: a stronger substance signal than word count (e.g. require the reply to name
+      the topic, or a cheap similarity check against the probe prompt).
 - [ ] Manually verify a live Harness² run on Pollinations end-to-end (UI → provider → lessons).
 - [ ] Code-split the vendor chunk in `vite.config.ts` (`manualChunks`).
 - [ ] Verify the WebGPU and WASM paths on a real GPU device and a low-end device.
@@ -277,12 +339,11 @@ fix, the preserved toggle, and the error-excluding baseline.
 
 ## 8. How to continue
 
-**Recommended next task (updated 2026-12-06, after Phase 13.3):** decide the scoring question
-in §5 item 8 and then add a minimum-substance guard to `evaluateReply` (e.g. `no-*` checks only
-count for replies with ≥ 4 words). It is the last known correctness gap in the loop, it changes
-measured scores so it deserves a product decision, and the existing 21 loop tests already cover
-the surrounding behaviour. Separately, raise `generateInstantHuTaoReply` coverage from 4 of
-~14 branches.
+**Recommended next task (updated 2026-12-06, after Phase 13.4):** raise
+`generateInstantHuTaoReply` coverage in `src/lib/hutaoPersona.ts` (only ~4 of ~14 branches are
+asserted, and it is the last file under 63% coverage). It needs no network, so the existing
+Vitest setup covers it as-is. Scoring is now consistent; the only remaining scoring nuance is
+documented in §5 item 8 and is optional.
 
 **Before any UI work:** run `npm run build` to confirm the tree is green.
 
