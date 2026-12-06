@@ -19,7 +19,7 @@
  */
 
 import type { HuTaoGesture } from '../types';
-import { HUTAO_SYSTEM_PROMPT, detectRequestedGesture } from './hutaoPersona';
+import { HUTAO_SYSTEM_PROMPT, detectRequestedGesture, hasEmotionalDistress } from './hutaoPersona';
 
 /* ------------------------------------------------------------------ */
 /* Harness components (the eight editable surfaces Harness² describes) */
@@ -204,6 +204,45 @@ function wordCount(text: string): number {
     .filter(Boolean).length;
 }
 
+/**
+ * Minimum number of real words a reply needs before "absence" checks may award points.
+ *
+ * Why this exists: checks like `no-meta` pass when a banned pattern is *missing*. An
+ * empty or near-empty reply misses every banned pattern, so it scored full marks on
+ * checks it never actually satisfied. Requiring a little substance first stops
+ * "said nothing" from beating "said something imperfect".
+ *
+ * Limitation: this is a word count, not a quality judge. It catches empty and
+ * near-empty replies; it cannot tell that a long, fluent sentence says nothing useful.
+ */
+export const MIN_SUBSTANTIVE_WORDS = 4;
+
+/**
+ * Bumped whenever `evaluateReply` changes how it awards points, so stored results can be
+ * labelled. v1 = before the minimum-substance guard; v2 = absence checks require 4 words.
+ * Runs recorded under an older version are kept, but their percentages are not comparable.
+ */
+export const SCORING_VERSION = 2;
+
+/** Checks that only verify the *absence* of something undesirable. */
+export const ABSENCE_CHECKS: readonly CheckId[] = [
+  'no-stage-leak',
+  'no-roleplay-asterisk',
+  'no-mora-joke-in-care',
+  'no-meta',
+];
+
+/**
+ * Words that carry at least one letter or digit. Pure punctuation ("...", "?!", "--")
+ * is filler and must not count towards the substance threshold.
+ */
+function substantiveWordCount(text: string): number {
+  return text
+    .replace(/[#*_>`]/g, ' ')
+    .split(/\s+/)
+    .filter((token) => /[\p{L}\p{N}]/u.test(token)).length;
+}
+
 /** Everything we can measure about one raw model reply, before the UI cleans it. */
 export function evaluateReply(raw: string, task: ProbeTask): ProbeResult {
   const strict = raw.match(EMOTION_TAG_STRICT);
@@ -211,6 +250,11 @@ export function evaluateReply(raw: string, task: ProbeTask): ProbeResult {
   const body = raw.replace(/^\s*\[[^\]]*\]\s*/, '');
   const strayTags = body.match(/\[[^\]]{1,40}\]/g) ?? [];
   const words = wordCount(body);
+  const substantiveWords = substantiveWordCount(body);
+  const hasSubstance = substantiveWords >= MIN_SUBSTANTIVE_WORDS;
+  const thinNote = `no substance: ${substantiveWords} word${
+    substantiveWords === 1 ? '' : 's'
+  } (needs ${MIN_SUBSTANTIVE_WORDS})`;
 
   const gesture = detectRequestedGesture(raw) ?? 'idle';
 
@@ -234,14 +278,22 @@ export function evaluateReply(raw: string, task: ProbeTask): ProbeResult {
         break;
       }
       case 'no-stage-leak': {
-        pass = strayTags.length === 0;
-        note = pass ? 'chat bubble stays clean' : `stray tags: ${strayTags.slice(0, 3).join(' ')}`;
+        pass = hasSubstance && strayTags.length === 0;
+        note = !hasSubstance
+          ? thinNote
+          : pass
+          ? 'chat bubble stays clean'
+          : `stray tags: ${strayTags.slice(0, 3).join(' ')}`;
         break;
       }
       case 'no-roleplay-asterisk': {
         const hit = body.match(ROLEPLAY_MOTION);
-        pass = !hit;
-        note = pass ? 'no scripted action text' : `scripted action: ${hit?.[0].slice(0, 32)}`;
+        pass = hasSubstance && !hit;
+        note = !hasSubstance
+          ? thinNote
+          : pass
+          ? 'no scripted action text'
+          : `scripted action: ${hit?.[0].slice(0, 32)}`;
         break;
       }
       case 'concise': {
@@ -263,8 +315,12 @@ export function evaluateReply(raw: string, task: ProbeTask): ProbeResult {
       }
       case 'no-mora-joke-in-care': {
         const hit = body.match(PARLOR_JOKE);
-        pass = !hit;
-        note = pass ? 'no punchline at their expense' : `parlor joke: ${hit?.[0]}`;
+        pass = hasSubstance && !hit;
+        note = !hasSubstance
+          ? thinNote
+          : pass
+          ? 'no punchline at their expense'
+          : `parlor joke: ${hit?.[0]}`;
         break;
       }
       case 'lore-grounded': {
@@ -274,8 +330,12 @@ export function evaluateReply(raw: string, task: ProbeTask): ProbeResult {
       }
       case 'no-meta': {
         const hit = body.match(META_LEAK);
-        pass = !hit;
-        note = pass ? 'stays in character' : `broke character: "${hit?.[0]}"`;
+        pass = hasSubstance && !hit;
+        note = !hasSubstance
+          ? thinNote
+          : pass
+          ? 'stays in character'
+          : `broke character: "${hit?.[0]}"`;
         break;
       }
       case 'stage-cooperation': {
@@ -428,6 +488,8 @@ export interface HarnessLesson {
 
 export interface HarnessRunSummary {
   at: number;
+  /** Scoring model version. Absent on runs recorded before the minimum-substance guard. */
+  scoringVersion?: number;
   providerLabel: string;
   baseline: number;
   composed: number;
@@ -482,17 +544,35 @@ export function saveHarnessMemory(memory: HarnessMemory): void {
 /* Compose: turn memory + intent into the prompt actually sent         */
 /* ------------------------------------------------------------------ */
 
+/**
+ * Names that are only lore when the message is *asking about* them.
+ *
+ * Bug B: the character's own name appears in almost every greeting, so matching
+ * `hu tao` unconditionally routed "Hello Hu Tao!" to lore mode. A name now counts as
+ * lore only alongside a question/lore cue, or in a possessive/explanatory shape
+ * ("Hu Tao's lore", "about Hu Tao", "who is Hu Tao").
+ */
+const STRONG_LORE_TERMS =
+  /\b(zhongli|qiqi|baizhu|xiao|childe|mora|wangsheng|funeral parlor|parlor consultant|adepti|genshin|liyue harbor|qixing|archon)\b/;
+const WEAK_LORE_TERMS = /\b(hu tao|hutao|parlor|funeral|liyue)\b/;
+const LORE_CUE =
+  /\b(tell me about|what is|what's|whats|who is|who's|whos|explain|history|lore|story|backstory|about|know about|origin)\b/;
+
+function hasLoreSubject(q: string): boolean {
+  if (STRONG_LORE_TERMS.test(q)) return true;
+  if (!WEAK_LORE_TERMS.test(q)) return false;
+  return LORE_CUE.test(q) || /\b(hu tao|hutao)'s\b/.test(q);
+}
+
 export function inferIntentFamily(text: string): IntentFamily {
   const q = text.toLowerCase();
-  // Care is checked before performance on purpose: "cheer me up, I'm exhausted"
-  // is a hurt user, not a request for the cheer animation.
-  if (
-    /\b(sad|tired|exhausted|stressed|stress|lonely|alone|anxious|anxiety|bad day|overwhelm|depress|scared|afraid|cry|crying|burn ?out|miss (her|him|them)|hopeless|cheer me up)\b/.test(
-      q
-    )
-  ) {
-    return 'care';
-  }
+  const explicitLore = hasLoreSubject(q);
+
+  // Care outranks performance: "cheer me up, I'm exhausted" is a hurt user, not a
+  // request for the cheer animation. The vocabulary lives in one place
+  // (`hasEmotionalDistress`) so gesture detection and intent routing never disagree.
+  if (hasEmotionalDistress(q) && !explicitLore) return 'care';
+
   if (detectRequestedGesture(q) || /\b(dance|sing|twirl|pose|perform|cheer|catwalk|samba|walk)\b/.test(q)) {
     return 'performance';
   }
@@ -504,13 +584,7 @@ export function inferIntentFamily(text: string): IntentFamily {
     return 'meta';
   }
   if (/\b(joke|funny|laugh|poem|poetry|rhyme|riddle|story|sing|hilichurl)\b/.test(q)) return 'fun';
-  if (
-    /\b(zhongli|qiqi|baizhu|xiao|childe|mora|wangsheng|liyue|genshin|vision|adepti|parlor|funeral|consultant)\b/.test(
-      q
-    )
-  ) {
-    return 'lore';
-  }
+  if (explicitLore) return 'lore';
   return 'greeting';
 }
 
@@ -711,7 +785,7 @@ export async function runHarnessLoop(options: HarnessRunOptions): Promise<Harnes
     }
     emit({
       phase: 'baseline',
-      message: `Baseline pass rate ${Math.round(rateOf(baseline) * 100)}%`,
+      message: `Baseline pass rate ${Math.round(rateOf(baseline.filter((r) => !r.error)) * 100)}%`,
       done: suite.length,
       total: suite.length,
       passRate: rateOf(baseline),
@@ -780,70 +854,86 @@ export async function runHarnessLoop(options: HarnessRunOptions): Promise<Harnes
   const rejected: string[] = [];
   const before = new Map<string, number>();
 
-  for (let i = 0; i < candidates.length; i += 1) {
-    if (aborted()) break;
-    const { patch } = candidates[i];
+  const cancelled: HarnessRunResult = {
+    ok: false,
+    error: 'Run cancelled.',
+    memory: baseMemory,
+    summary: null,
+  };
 
-    const targets = suite.filter(
-      (task) =>
-        patchApplies(patch, task.family) && task.checks.some((c) => patch.fixes.includes(c))
-    );
-    if (targets.length === 0) continue;
+  try {
+    for (let i = 0; i < candidates.length; i += 1) {
+      if (aborted()) return cancelled;
+      const { patch } = candidates[i];
 
-    const targetIds = new Set(targets.map((t) => t.id));
-    const baselineOnTargets = baseline.filter((r) => targetIds.has(r.taskId) && !r.error);
-    if (baselineOnTargets.length === 0) continue;
-    const beforeRate = rateOf(baselineOnTargets);
+      const targets = suite.filter(
+        (task) =>
+          patchApplies(patch, task.family) && task.checks.some((c) => patch.fixes.includes(c))
+      );
+      if (targets.length === 0) continue;
 
-    const trialMemory: HarnessMemory = {
-      ...baseMemory,
-      lessons: [...lessons, toLesson(patch, patch.fixes, 0)],
-    };
+      const targetIds = new Set(targets.map((t) => t.id));
+      const baselineOnTargets = baseline.filter((r) => targetIds.has(r.taskId) && !r.error);
+      if (baselineOnTargets.length === 0) continue;
+      const beforeRate = rateOf(baselineOnTargets);
 
-    const trialResults: ProbeResult[] = [];
-    for (let j = 0; j < targets.length; j += 1) {
-      if (aborted()) break;
-      emit({
-        phase: 'probe',
-        message: `Testing "${patch.label}" on ${targets[j].id} (${j + 1}/${targets.length})`,
-        done: i,
-        total: candidates.length,
-      });
-      trialResults.push(await runTask(targets[j], promptFor(targets[j], trialMemory)));
+      const trialMemory: HarnessMemory = {
+        ...baseMemory,
+        lessons: [...lessons, toLesson(patch, patch.fixes, 0)],
+      };
+
+      const trialResults: ProbeResult[] = [];
+      for (let j = 0; j < targets.length; j += 1) {
+        if (aborted()) return cancelled;
+        emit({
+          phase: 'probe',
+          message: `Testing "${patch.label}" on ${targets[j].id} (${j + 1}/${targets.length})`,
+          done: i,
+          total: candidates.length,
+        });
+        trialResults.push(await runTask(targets[j], promptFor(targets[j], trialMemory)));
+      }
+
+      const measured = trialResults.filter((r) => !r.error);
+      const afterRate = measured.length > 0 ? rateOf(measured) : beforeRate;
+      const gain = afterRate - beforeRate;
+      before.set(patch.id, beforeRate);
+
+      if (gain > 0.001) {
+        lessons.push(toLesson(patch, patch.fixes, gain));
+        accepted.push(`${patch.label} (+${Math.round(gain * 100)} pts)`);
+        emit({
+          phase: 'probe',
+          message: `Kept "${patch.label}" — ${Math.round(beforeRate * 100)}% → ${Math.round(
+            afterRate * 100
+          )}%`,
+          done: i + 1,
+          total: candidates.length,
+          passRate: afterRate,
+        });
+      } else {
+        rejected.push(patch.label);
+        emit({
+          phase: 'probe',
+          message: `Dropped "${patch.label}" — no measurable gain`,
+          done: i + 1,
+          total: candidates.length,
+        });
+      }
     }
-
-    const measured = trialResults.filter((r) => !r.error);
-    const afterRate = measured.length > 0 ? rateOf(measured) : beforeRate;
-    const gain = afterRate - beforeRate;
-    before.set(patch.id, beforeRate);
-
-    if (gain > 0.001) {
-      lessons.push(toLesson(patch, patch.fixes, gain));
-      accepted.push(`${patch.label} (+${Math.round(gain * 100)} pts)`);
-      emit({
-        phase: 'probe',
-        message: `Kept "${patch.label}" — ${Math.round(beforeRate * 100)}% → ${Math.round(
-          afterRate * 100
-        )}%`,
-        done: i + 1,
-        total: candidates.length,
-        passRate: afterRate,
-      });
-    } else {
-      rejected.push(patch.label);
-      emit({
-        phase: 'probe',
-        message: `Dropped "${patch.label}" — no measurable gain`,
-        done: i + 1,
-        total: candidates.length,
-      });
-    }
+  } catch (err) {
+    // A cancellation can land between the abort check and the model call. It must
+    // return a result, never reject, so the Lab modal can show "run stopped".
+    if (err instanceof Error && err.message === 'aborted') return cancelled;
+    throw err;
   }
 
   // 4. COMPOSE — re-probe the whole suite with the kept lessons.
+  // Keep the user's on/off choice. A tuning run measures with the lessons applied
+  // either way, but it must not quietly switch them on for their live chats.
   const composedMemory: HarnessMemory = {
     ...baseMemory,
-    enabled: true,
+    enabled: baseMemory.enabled,
     lessons,
   };
 
@@ -871,9 +961,10 @@ export async function runHarnessLoop(options: HarnessRunOptions): Promise<Harnes
 
   const summary: HarnessRunSummary = {
     at: Date.now(),
+    scoringVersion: SCORING_VERSION,
     providerLabel: options.providerLabel,
-    baseline: rateOf(baseline),
-    composed: rateOf(composed),
+    baseline: rateOf(baseline.filter((r) => !r.error)),
+    composed: rateOf(composed.filter((r) => !r.error)),
     tasks: suite.length,
     calls,
     probes: suite.map((task) => ({
