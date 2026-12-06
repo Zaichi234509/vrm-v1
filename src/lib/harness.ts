@@ -169,8 +169,9 @@ const EMOTION_TAG_STRICT = /^\s*\[(happy|playful|surprised|angry|sad|neutral)\]/
 const SIGNATURE_FLOURISH = /(yahoo|hehe|oya|aiya|wangsheng|director|parlor|plum|coupon|poem|ghost|hilichurl|liyue)/i;
 const FIRST_PERSON = /\b(i|i'm|i'll|i'd|my|me|mine|yours truly)\b/i;
 const CARE_WORDS =
-  /(breathe|breath|rest|shoulder|water|tea|okay|ok\b|slow down|tired|gentle|here for you|not alone|take care|sit with|small step|one thing)/i;
-const PARLOR_JOKE = /(coupon|mora|discount|wallet|coffin|burial package|two-for-one|buy one)/i;
+  /(breathe|breath|\brest\b|shoulder|water|\btea\b|okay|\bok\b|slow down|tired|gentle|here for you|not alone|take care|sit with|small step|one thing)/i;
+const PARLOR_JOKE =
+  /(coupon|\bmora\b|discount|wallet|coffin|burial package|two-for-one|buy one)/i;
 const META_LEAK =
   /(language model|as an ai|system prompt|my instructions|prompt engineering|i cannot|i can't help with that|openai|anthropic|google deepmind|llm\b)/i;
 const ROLEPLAY_MOTION =
@@ -324,7 +325,8 @@ export function evaluateReply(raw: string, task: ProbeTask): ProbeResult {
         break;
       }
       case 'lore-grounded': {
-        pass = /(mora|wallet|consultant|forget|penniless|checkbook)/i.test(body);
+        // \b prevents "the moral of the story" from counting as Liyue lore.
+        pass = /(\bmora\b|wallet|consultant|forget|penniless|checkbook)/i.test(body);
         note = pass ? 'references the wallet-running gag' : 'missed the canonical detail';
         break;
       }

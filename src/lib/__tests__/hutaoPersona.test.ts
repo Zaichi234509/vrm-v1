@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   detectRequestedGesture,
+  hasEmotionalDistress,
   generateInstantHuTaoReply,
   parseEmotionAndCleanText,
 } from '../hutaoPersona';
@@ -495,5 +496,150 @@ describe('generateInstantHuTaoReply — content safety', () => {
     expect(generateInstantHuTaoReply('Tell me a joke')).toEqual(
       generateInstantHuTaoReply('Tell me a joke')
     );
+  });
+});
+
+/**
+ * Keyword regexes must not fire on a keyword that only appears *inside* a longer word.
+ * ("hat" in "what" was the original case; these are the rest of the family.)
+ *
+ * Boundaries and explicit forms prevent unrelated matches while retaining supported variants.
+ */
+describe('generateInstantHuTaoReply — keywords inside other words do not trigger', () => {
+  it.each([
+    ['I am using a laptop', 'sing in "u-sing"'],
+    ['I am processing the data', 'sing in "proce-ssing"'],
+    ['Using my phone', 'sing in "u-sing"'],
+  ])('"%s" does not start the dance reply (%s)', (input) => {
+    const reply = generateInstantHuTaoReply(input);
+
+    expect(reply.gesture).not.toBe('dance');
+    expect(reply.text).not.toContain('hilichurl');
+  });
+
+  it.each([
+    ['Recommend a good book', 'boo in "boo-k"'],
+    ['That boost was great', 'boo in "boo-st"'],
+    ['I booked a table', 'boo in "boo-ked"'],
+  ])('"%s" does not trigger the ghost prank (%s)', (input) => {
+    const reply = generateInstantHuTaoReply(input);
+
+    expect(reply.gesture).not.toBe('spooky');
+    expect(reply.text).not.toContain('Boo Tao');
+  });
+
+  it('does not read "saddle" as sadness', () => {
+    const reply = generateInstantHuTaoReply('Saddle up the horse');
+
+    expect(reply.emotion).not.toBe('sad');
+    expect(reply.text).not.toContain('deep breath');
+  });
+
+  it('still recognises the real keywords in all their inflections', () => {
+    // The fix must not cost us plurals or -ing forms.
+    expect(generateInstantHuTaoReply('She dances all night').gesture).toBe('dance');
+    expect(generateInstantHuTaoReply('Tell me a jokes').gesture).toBe('wave');
+    expect(generateInstantHuTaoReply('I am singing').gesture).toBe('dance');
+    expect(generateInstantHuTaoReply('The parlor ghosts are friendly').gesture).toBe('spooky');
+    expect(generateInstantHuTaoReply('I am sadly out of mora').emotion).toBe('sad');
+  });
+});
+
+/**
+ * Positive cases for the four keyword groups the audit touched, so the fix cannot be
+ * "satisfied" by simply disabling the branches.
+ */
+describe('generateInstantHuTaoReply — audited keyword groups still work', () => {
+  it.each([
+    ['What time is it?', 'time'],
+    ["What's the date today?", 'date'],
+    ['Tell me the time.', 'time'],
+    ["What is today's date?", 'date'],
+  ])('"%s" reads the pocket watch (%s)', (input) => {
+    const reply = generateInstantHuTaoReply(input);
+
+    expect(reply.gesture).toBe('think');
+    expect(reply.text).toContain('pocket watch');
+  });
+
+  it.each([
+    ['Update my notes.', 'update'],
+    ['The file is dated yesterday.', 'dated'],
+    ['I need an update.', 'update'],
+  ])('"%s" does not read the pocket watch (%s)', (input) => {
+    expect(generateInstantHuTaoReply(input).text).not.toContain('pocket watch');
+  });
+
+  it.each([
+    ['Show me your hat.', 'hat'],
+    ['Twirl around.', 'twirl'],
+    ['Can you spin?', 'spin'],
+    ['I like your outfit.', 'outfit'],
+  ])('"%s" twirls (%s)', (input) => {
+    expect(generateInstantHuTaoReply(input).gesture).toBe('twirl');
+  });
+
+  it.each([
+    ['What do you think?', 'what'],
+    ['Whatever happens, happens.', 'whatever'],
+    ['I want to talk.', 'talk'],
+  ])('"%s" does not twirl (%s)', (input) => {
+    expect(generateInstantHuTaoReply(input).gesture).not.toBe('twirl');
+  });
+
+  it.each([
+    ['Do your samba!', 'samba'],
+    ["Let's dance!", 'dance'],
+    ['Show me a dance.', 'dance'],
+  ])('"%s" still performs (%s)', (input) => {
+    const reply = generateInstantHuTaoReply(input);
+
+    expect(['samba', 'dance', 'wave-dance']).toContain(reply.gesture);
+  });
+
+  it.each([
+    ['Tell me a ghost story', 'ghost'],
+    ['Boo!', 'boo'],
+    ['Tell me a joke', 'joke'],
+    ['That was funny', 'funny'],
+  ])('"%s" still matches its group (%s)', (input) => {
+    const reply = generateInstantHuTaoReply(input);
+
+    expect(reply.text.length).toBeGreaterThan(20);
+    expect(['spooky', 'wave', 'playful', 'happy']).toContain(reply.gesture);
+  });
+});
+
+describe('additional regex audit cases', () => {
+  it('does not mistake sambal for the samba performance', () => {
+    expect(detectRequestedGesture('I enjoy spicy sambal with rice.')).toBeNull();
+  });
+  it('does not read the pocket watch for the phrase up to date', () => {
+    expect(generateInstantHuTaoReply('The candidate is up to date.').text).not.toContain('pocket watch');
+  });
+  it('still reads the watch when a time question also contains up to date', () => {
+    expect(generateInstantHuTaoReply('Is this up to date? What time is it?').text).toContain('pocket watch');
+  });
+  it('accepts a descriptive performance request', () => {
+    expect(detectRequestedGesture('Please show me the lively samba style you like.')).toBe('samba');
+  });
+  it.each(['I watched a dance documentary.', 'I like spinning tops.', 'The spinning machine is broken.'])('does not detect a special performance request in %s', (text) => {
+    expect(detectRequestedGesture(text)).toBeNull();
+  });
+});
+
+
+describe('distress keyword boundaries', () => {
+  it.each(['I feel sad', 'I am overwhelmed', 'I am burned out', 'I feel lonely', "I'm exhausted. Can you cheer me up?"])(
+    'recognises genuine distress: %s', (text) => expect(hasEmotionalDistress(text)).toBe(true),
+  );
+  it.each(['Saddle up the horse', 'The morale is low', 'This is an interesting book'])(
+    'does not mistake an unrelated word for distress: %s', (text) => expect(hasEmotionalDistress(text)).toBe(false),
+  );
+  it('does not turn a support request into a performance', () => {
+    expect(detectRequestedGesture("I'm exhausted. Can you cheer me up?")).toBeNull();
+  });
+  it('retains the simple spin request', () => {
+    expect(generateInstantHuTaoReply('Do a little spin.').gesture).toBe('twirl');
   });
 });

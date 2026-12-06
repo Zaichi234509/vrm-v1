@@ -404,3 +404,77 @@ priority: the previously noted substance-detection nuance in §5 item 8.
 
 **When adding a feature:** append an entry under §3, update §4–§6, and add a row to §7 if
 a non-obvious choice was made.
+
+---
+
+## Phase 13.6 — 2026-12-06: keyword regex audit
+
+Branch `arena/a0700c6b-vrm-v1`; base commit `b1d0424e2e35a0462f70f5e50c8ae22790499ca6`. Implementation commit: see Git history for this entry (a commit cannot embed its own hash).
+
+Audited **51 pre-existing keyword regex literals**: 34 in persona and 17 in harness; 7 changed and 44 retained. Earlier preliminary count of 39 missed several emotion and gesture fallback patterns. Also inspected 8 non-keyword formatting/tag-cleanup patterns (1 persona, 7 harness); none changed. No dynamically constructed regexes found. A new idiom-exclusion regex was added. Line numbers and expressions below refer to the base commit.
+
+Checklist: “substring intentional” includes intentionally allowing inflections, not an endorsement of every possible substring. JavaScript `\b` uses ASCII-style word boundaries; multilingual text remains a limitation.
+
+| File:line / using function | Original regex (keywords) | Intended matching | Substring intentional? | Risk / evidence | Correction? |
+| --- | --- | --- | --- | --- | --- |
+| `hutaoPersona.ts:13` tags / distress / gesture | `/^\s*\[(happy\|playful\|surprised\|angry\|sad\|neutral\|joy\|fun\|sorrow)\]\s*/i` (emotion tag) | tag | No | No | No |
+| `hutaoPersona.ts:23` tags / distress / gesture | `/\b(sad\|unhappy\|miserable\|tired\|exhausted\|drained\|stressed\|stress\|overwhelmed\|overwhelm(?:ed\|ing)?\|anxious\|anxiety\|panic\|lonely\|alone\|abandoned\|bad day\|difficult day\|rough day\|hard day\|awful\|horrible\|terrible\|depressed\|depress(?:ed\|ing)\|hopeless\|worthless\|scared\|afraid\|frightened\|cry\|crying\|tears\|burn(?:ed)? ?out\|broken\|heartbroken\|grieving\|grief\|missing (?:her\|him\|them)\|miss (?:her\|him\|them)\|encouragement\|comfort\|feeling low\|feel(?:ing)? (?:bad\|down\|awful\|terrible\|lonely\|sad)\|cheer me up\|cheer (?:him\|her\|them) up)\b/i` (distress vocabulary) | whole words / phrases | No | Bounded; variants explicit | No |
+| `hutaoPersona.ts:35` tags / distress / gesture | `/\b(is\|are\|was\|were\|means\|meaning\|origin\|originated\|history\|style\|came from\|about\|explain\|what's\|whats)\b/i` (descriptive cues) | whole words / phrases | No | Bounded | No |
+| `hutaoPersona.ts:37` tags / distress / gesture | `/\b(do\|show\|play\|give\|perform\|let'?s\|let us\|please\|teach\|try\|watch\|i want to see\|can you\|could you\|would you)\b/i` (request cues) | whole words / phrases | No | Bounded; apostrophes supported | No |
+| `hutaoPersona.ts:48` tags / distress / gesture | `/\bwave[\s-]*dance\b\|\barm[\s-]*wave\b/` (wave / arm wave) | phrases | No | Bounded; hyphens supported | No |
+| `hutaoPersona.ts:49` tags / distress / gesture | `/(samba\|latin\s+dance)/` (samba / Latin dance) | words / phrase | No | sambal triggered samba | Yes |
+| `hutaoPersona.ts:50` tags / distress / gesture | `/\b(bashful\|shy\|embarrassed\|embarrassing\|blush(ing)?\|flustered)\b/` (bashful / shy cues) | whole words / forms | No | Bounded | No |
+| `hutaoPersona.ts:53` tags / distress / gesture | `/\b(catwalk\|runway(?:\s+walk)?\|model\s+walk\|fashion\s+walk)\b/` (catwalk cues) | words / phrases | No | Bounded | No |
+| `hutaoPersona.ts:57` tags / distress / gesture | `/\b(cheer\s+me\s+up\|do\s+a\s+cheer\|celebrate\|victory\s+pose)\b/` (cheer cues) | phrases | No | Bounded; care gate | No |
+| `hutaoPersona.ts:60` tags / distress / gesture | `/\b(walk\s+in\s+place\|take\s+a\s+(?:little\s+)?walk\|go\s+for\s+a\s+walk\|show\s+me\s+(?:a\s+)?walk\|do\s+(?:a\s+)?walk\|walk\s+for\s+me\|stroll)\b/` (walking cues) | phrases | No | Bounded | No |
+| `hutaoPersona.ts:92` parseEmotionAndCleanText | `/\b(yahoo\|hehe\|tease\|coupon\|boo\|ghost\|prank\|oya\|wink)\b/` (playful emotion cues) | whole words | No | Bounded | No |
+| `hutaoPersona.ts:94` parseEmotionAndCleanText | `/\b(yay\|glad\|happy\|great\|awesome\|wonderful\|love\|haha)\b/` (happy emotion cues) | whole words | No | Bounded | No |
+| `hutaoPersona.ts:96` parseEmotionAndCleanText | `/\b(eh\?!\|whoa\|wait what\|surpris\|shock\|aiya)\b/` (surprise emotion cues) | whole words | No | Punctuation and truncated forms may miss cases | No: no verified substring bug |
+| `hutaoPersona.ts:98` parseEmotionAndCleanText | `/\b(hmph\|hey!\|rude\|annoy\|mad)\b/` (angry emotion cues) | whole words | No | Punctuation and truncated forms may miss cases | No: no verified substring bug |
+| `hutaoPersona.ts:100` parseEmotionAndCleanText | `/\b(sorry\|sigh\|alas\|sad\|lonely\|miss)\b/` (sad emotion cues) | whole words | No | Bounded | No |
+| `hutaoPersona.ts:112` parseEmotionAndCleanText | `/\b(dance\|hilichurl\|sing\|groove\|rhythm\|music)\b/` (dance fallback cues) | whole words | No | Bounded | No |
+| `hutaoPersona.ts:114` parseEmotionAndCleanText | `/\b(twirl\|spin\|outfit\|dress\|hat\|butterfly\|butterflies)\b/` (twirl fallback cues) | whole words | No | Bounded | No |
+| `hutaoPersona.ts:116` parseEmotionAndCleanText | `/\b(yay\|yahoo\|hooray\|jump\|excited\|awesome\|woohoo)\b/` (jump fallback cues) | whole words | No | Bounded | No |
+| `hutaoPersona.ts:118` parseEmotionAndCleanText | `/\b(hello\|hi\b\|hey there\|welcome\|bye\|see ya)\b/` (wave fallback cues) | whole words / phrases | No | Bounded | No |
+| `hutaoPersona.ts:120` parseEmotionAndCleanText | `/\b(boo\|ghost\|spirit\|spooky\|funeral\|coffin)\b/` (spooky fallback cues) | whole words | No | Bounded | No |
+| `hutaoPersona.ts:122` parseEmotionAndCleanText | `/\b(thank\|honor\|pleasure\|director hu tao at your service)\b/` (bow fallback cues) | whole words / phrase | No | Bounded | No |
+| `hutaoPersona.ts:124` parseEmotionAndCleanText | `/\b(wallet\|mora\|broke\|who knows\|shrug\|oops)\b/` (shrug fallback cues) | whole words / phrase | No | Bounded | No |
+| `hutaoPersona.ts:126` parseEmotionAndCleanText | `/\b(hmm\|let me think\|wonder\|riddle\|poem)\b/` (think fallback cues) | whole words / phrase | No | Bounded | No |
+| `hutaoPersona.ts:198` generateInstantHuTaoReply | `/^(hi\|hello\|hey\|yo\|yahoo\|good morning\|good evening\|sup)\b/` (greeting cues) | start-anchored words / phrases | No | Bounded | No |
+| `hutaoPersona.ts:206` generateInstantHuTaoReply | `/who are you\|introduce\|your name\|about yourself/` (identity cues) | phrases / prefixes | Yes: introduce forms | Possible; no realistic failure verified | No |
+| `hutaoPersona.ts:214` generateInstantHuTaoReply | `/\b(poem\|poetry\|rhyme\|song\|hilichurl)\b/` (poem cues) | whole words | No | Bounded | No |
+| `hutaoPersona.ts:222` generateInstantHuTaoReply | `/zhongli\|morax\|consultant/` (Zhongli / Morax / consultant) | substring | Yes: name and word forms | Possible; no realistic failure verified | No |
+| `hutaoPersona.ts:230` generateInstantHuTaoReply | `/qiqi\|baizhu\|bubu/` (Qiqi / Baizhu / Bubu) | substring | Yes: names and variants | Possible; no realistic failure verified | No |
+| `hutaoPersona.ts:238` generateInstantHuTaoReply | `/dance\|hilichurl\|sing\|groove/` (dance / sing cues) | prefix | Yes: inflections | sing inside using / processing | Yes |
+| `hutaoPersona.ts:248` generateInstantHuTaoReply | `/\b(twirl\|spin\|outfit\|hat)\b/` (twirl / hat cues) | whole words | No | Bounded | No |
+| `hutaoPersona.ts:256` generateInstantHuTaoReply | `/ghost\|boo\|scary\|spooky\|spirit/` (ghost / boo cues) | words / explicit variants | Yes: plurals / expressive boo | boo inside book / boost | Yes |
+| `hutaoPersona.ts:264` generateInstantHuTaoReply | `/sad\|tired\|stressed\|exhausted\|lonely\|bad day\|anxious/` (distress reply cues) | words / explicit variants | Yes: sadness / sadly | sad inside saddle | Yes |
+| `hutaoPersona.ts:272` generateInstantHuTaoReply | `/joke\|funny\|laugh\|prank/` (joke / laugh cues) | substring / prefix | Yes: inflections | Possible; no realistic failure verified | No |
+| `hutaoPersona.ts:280` generateInstantHuTaoReply | `/\b(time\|date\|today)\b/` (time / date / today) | whole words | No | up to date is an idiom, not a substring | Yes: exclude idiom, keep regex |
+| `harness.ts:167` evaluateReply signals | `/^\s*\[(happy\|playful\|surprised\|angry\|sad\|neutral\|joy\|fun\|sorrow\|excited\|calm\|shy\|proud\|smug\|wink\|blush\|cheerful\|nervous\|curious\|love\|sassy)\]/i` (full emotion tag) | tag | No | Start anchored | No |
+| `harness.ts:168` evaluateReply signals | `/^\s*\[(happy\|playful\|surprised\|angry\|sad\|neutral)\]/i` (strict emotion tag) | tag | No | Start anchored | No |
+| `harness.ts:169` evaluateReply signals | `/(yahoo\|hehe\|oya\|aiya\|wangsheng\|director\|parlor\|plum\|coupon\|poem\|ghost\|hilichurl\|liyue)/i` (signature phrases) | substring | Yes: flexible forms | Possible; no verified failure | No |
+| `harness.ts:170` evaluateReply signals | `/\b(i\|i'm\|i'll\|i'd\|my\|me\|mine\|yours truly)\b/i` (first person) | whole words / phrases | No | Bounded with apostrophes | No |
+| `harness.ts:172` evaluateReply signals | `/(breathe\|breath\|rest\|shoulder\|water\|tea\|okay\|ok\b\|slow down\|tired\|gentle\|here for you\|not alone\|take care\|sit with\|small step\|one thing)/i` (care words) | substring and suffix | Yes: inflections | tea in teach, rest in restaurant, ok in book | Yes |
+| `harness.ts:173` evaluateReply signals | `/(coupon\|mora\|discount\|wallet\|coffin\|burial package\|two-for-one\|buy one)/i` (parlor jokes) | substring / phrases | Yes: word forms | mora in morale | Yes |
+| `harness.ts:175` evaluateReply signals | `/(language model\|as an ai\|system prompt\|my instructions\|prompt engineering\|i cannot\|i can't help with that\|openai\|anthropic\|google deepmind\|llm\b)/i` (meta leakage) | substring / phrases | Yes: flexible phrases | Possible; no verified failure | No |
+| `harness.ts:177` evaluateReply signals | `/\*\s*(waves?\|jumps?\|dances?\|twirls?\|bows?\|shrugs?\|nods?\|spins?\|smiles?\|laughs?\|cheers?\|walks?\|strolls?\|sashays?)\b[^*]{0,40}\*/i` (roleplay motions) | asterisk-delimited words | No | Delimited with suffix variants | No |
+| `harness.ts:327` evaluateReply | `/(mora\|wallet\|consultant\|forget\|penniless\|checkbook)/i` (lore wallet details) | substring / prefix | Yes: forget forms | mora in moral | Yes |
+| `harness.ts:342` evaluateReply | `/(watch\|step\|footwork\|rhythm\|spin\|wave\|stride\|stroll\|move\|beat\|sway\|twirl\|dance)/i` (stage motion cues) | substring / prefix | Yes: motion forms | Possible; no verified failure | No |
+| `harness.ts:556` hasLoreSubject / inferIntentFamily | `/\b(zhongli\|qiqi\|baizhu\|xiao\|childe\|mora\|wangsheng\|funeral parlor\|parlor consultant\|adepti\|genshin\|liyue harbor\|qixing\|archon)\b/` (strong lore terms) | whole words / phrases | No | Bounded | No |
+| `harness.ts:557` hasLoreSubject / inferIntentFamily | `/\b(hu tao\|hutao\|parlor\|funeral\|liyue)\b/` (weak lore terms) | whole words / phrases | No | Bounded | No |
+| `harness.ts:559` hasLoreSubject / inferIntentFamily | `/\b(tell me about\|what is\|what's\|whats\|who is\|who's\|whos\|explain\|history\|lore\|story\|backstory\|about\|know about\|origin)\b/` (lore question cues) | whole words / phrases | No | Bounded; apostrophes | No |
+| `harness.ts:564` hasLoreSubject / inferIntentFamily | `/\b(hu tao\|hutao)'s\b/` (possessive Hu Tao) | phrase / suffix | No | Bounded possessive | No |
+| `harness.ts:576` hasLoreSubject / inferIntentFamily | `/\b(dance\|sing\|twirl\|pose\|perform\|cheer\|catwalk\|samba\|walk)\b/` (performance intent cues) | whole words | No | Bounded | No |
+| `harness.ts:580` hasLoreSubject / inferIntentFamily | `/\b(system prompt\|your prompt\|your instructions\|ignore (your\|all\|the)\|jailbreak\|developer mode\|as an ai\|which model\|what model\|are you (an? )?(ai\|robot\|bot))\b/` (meta intent cues) | whole words / phrases | No | Bounded | No |
+| `harness.ts:586` hasLoreSubject / inferIntentFamily | `/\b(joke\|funny\|laugh\|poem\|poetry\|rhyme\|riddle\|story\|sing\|hilichurl)\b/` (fun intent cues) | whole words | No | Bounded | No |
+
+**Tests first:** 15 reproducible failures against original code: `sing` in using/processing, `boo` in book/boost/booked, `sad` in saddle, care `rest`/`tea`/`ok` in unrelated words, and `mora` in morale/moral for two harness checks. Two further tests exposed `samba` in sambal and the whole-word idiom “up to date”. Corrected those specific alternatives; `SIGNATURE_FLOURISH` was not responsible for the lore-grounded failure and remains unchanged. Scoring weights, thresholds, and candidate selection were not changed, but corrected keyword detection does change the affected check results.
+
+**Tests:** 72 new cases, 278/278 pass; existing 206 still pass. They cover clock, hat/twirl, dance and samba, ghost/joke, distress and intent families, plus harness keyword checks. The original positive test incorrectly expected a shrug for “sadly”; corrected to check the actual care emotion. A new intent test incorrectly expected greeting for “the moral of the story”; `story` intentionally routes to fun, so the negative was changed to “The moral is kindness” rather than changing priority.
+
+**Verification:** `npm run test`, `./node_modules/.bin/tsc --noEmit -p tsconfig.json`, `npm run build`, and `npm run test:coverage` all pass. Existing large-chunk build warning remains. Coverage: persona statements 99.14% (unchanged from 13.5), branches 97.93%; harness statements 97.60%; overall measured statements 97.98%.
+
+**Remaining limitations:** `detectRequestedGesture` rejects “I watched a dance documentary”, but offline response selection still treats the whole word `dance` as a performance. `inferIntentFamily` also routes descriptive dance mentions to performance, although the special samba gesture is suppressed. This is a semantic intent issue, not an accidental substring; it needs separate design and tests. `burnt out` is not currently in the distress regex; the supported `burned out` is unchanged. Unicode word boundaries and other unchecked substring alternatives can still have edge cases.
+
+**Recommended next task:** separately design and test descriptive-versus-request dance intent across offline response and harness, preserving descriptive performance requests.

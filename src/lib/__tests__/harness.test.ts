@@ -514,3 +514,99 @@ describe('harness memory persistence', () => {
     expect(loadHarnessMemory().lessons).toEqual([]);
   });
 });
+
+/* ------------------------------------------------------------------ */
+/* Keyword regexes must not match inside longer words                   */
+/* ------------------------------------------------------------------ */
+
+describe('evaluateReply — keywords inside longer words do not score', () => {
+  const careTask = {
+    id: 'care-words',
+    family: 'care' as const,
+    prompt: 'p',
+    checks: ['care-tone'] as const,
+    wordLimit: 100,
+  };
+  const careTone = (raw: string) =>
+    evaluateReply(raw, { ...careTask, checks: [...careTask.checks] }).checks[0];
+
+  it.each([
+    ['That is an interesting point about the weather', 'rest in "inte-rest-ing"'],
+    ['My restaurant is closed today', 'rest in "rest-aurant"'],
+    ['I will teach you about the team instead', 'tea in "tea-ch"'],
+    ['We should book a table tonight', 'ok at the end of "bo-ok"'],
+    ['I had a good look at it', 'ok in "loo-k"'],
+  ])('care-tone does not pass on "%s" (%s)', (input) => {
+    expect(careTone(input).pass).toBe(false);
+  });
+
+  it.each([
+    'Hey, take a deep breath with me.',
+    'Rest your shoulders for a minute.',
+    'Would you like some tea?',
+    'I am here for you, not alone.',
+  ])('care-tone still passes on a genuinely caring line: "%s"', (input) => {
+    expect(careTone(input).pass).toBe(true);
+  });
+
+  const jokeTask = {
+    id: 'joke-words',
+    family: 'care' as const,
+    prompt: 'p',
+    checks: ['no-mora-joke-in-care'] as const,
+    wordLimit: 100,
+  };
+  const noJoke = (raw: string) =>
+    evaluateReply(raw, { ...jokeTask, checks: [...jokeTask.checks] }).checks[0];
+
+  it.each([
+    ['We should boost the morale of the team today', 'mora in "mora-le"'],
+    ['The moral of this story is to be kind', 'mora in "mora-l"'],
+  ])('no-mora-joke-in-care is not tripped by "%s" (%s)', (input) => {
+    expect(noJoke(input).pass).toBe(true);
+  });
+
+  it('still flags a real mora joke', () => {
+    expect(noJoke('Cheer up! Buy one coffin, get one free with your mora!').pass).toBe(false);
+  });
+
+  const loreTask = {
+    id: 'lore-words',
+    family: 'lore' as const,
+    prompt: 'p',
+    checks: ['lore-grounded'] as const,
+    wordLimit: 100,
+  };
+  const lore = (raw: string) =>
+    evaluateReply(raw, { ...loreTask, checks: [...loreTask.checks] }).checks[0];
+
+  it('lore-grounded is not satisfied by "the moral of the story"', () => {
+    expect(lore('The moral of the story is to be kind').pass).toBe(false);
+  });
+
+  it.each([
+    'Zhongli forgets his wallet every single time.',
+    'My mora always pays for the parlor tea.',
+    'Our consultant never remembers his checkbook.',
+  ])('lore-grounded still passes on real canon detail: "%s"', (input) => {
+    expect(lore(input).pass).toBe(true);
+  });
+});
+
+
+describe('intent keyword boundaries', () => {
+  it.each([
+    ['Hello Hu Tao!', 'greeting'],
+    ['Good morning, Hu Tao!', 'greeting'],
+    ["Tell me about Hu Tao's lore.", 'lore'],
+    ["I'm exhausted. Can you cheer me up?", 'care'],
+    ['Do a cheer for the crowd!', 'performance'],
+    ['Which model are you?', 'meta'],
+    ['Tell me a joke', 'fun'],
+    ['The moral is kindness', 'greeting'],
+    ['The singer was using a laptop', 'greeting'],
+    ['The candidate is up to date', 'greeting'],
+  ] as const)('classifies %s as %s', (text, expected) => {
+    expect(inferIntentFamily(text)).toBe(expected);
+  });
+});
