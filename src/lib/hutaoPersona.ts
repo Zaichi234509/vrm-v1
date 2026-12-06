@@ -12,19 +12,50 @@ Personality & voice:
 
 const EMOTION_TAG_REGEX = /^\s*\[(happy|playful|surprised|angry|sad|neutral|joy|fun|sorrow)\]\s*/i;
 
+/**
+ * Single source of truth for "this person is hurting".
+ *
+ * Used by two places that must never disagree:
+ *  - `detectRequestedGesture`, so "cheer me up, I'm exhausted" does not fire the cheer dance
+ *  - `inferIntentFamily` in `harness.ts`, which routes the message to care mode
+ */
+const EMOTIONAL_DISTRESS_REGEX =
+  /\b(sad|unhappy|miserable|tired|exhausted|drained|stressed|stress|overwhelmed|overwhelm(?:ed|ing)?|anxious|anxiety|panic|lonely|alone|abandoned|bad day|difficult day|rough day|hard day|awful|horrible|terrible|depressed|depress(?:ed|ing)|hopeless|worthless|scared|afraid|frightened|cry|crying|tears|burn(?:ed)? ?out|broken|heartbroken|grieving|grief|missing (?:her|him|them)|miss (?:her|him|them)|encouragement|comfort|feeling low|feel(?:ing)? (?:bad|down|awful|terrible|lonely|sad)|cheer me up|cheer (?:him|her|them) up)\b/i;
+
+/** True when the message is about the user's feelings rather than about a performance. */
+export function hasEmotionalDistress(text: string): boolean {
+  return EMOTIONAL_DISTRESS_REGEX.test(text);
+}
+
+/**
+ * A mention of a dance name is not automatically a request for it.
+ * "The samba is a Brazilian dance style" describes; "Do your samba!" asks.
+ */
+const DESCRIPTIVE_REGEX =
+  /\b(is|are|was|were|means|meaning|origin|originated|history|style|came from|about|explain|what's|whats)\b/i;
+const REQUEST_CUE_REGEX =
+  /\b(do|show|play|give|perform|let'?s|let us|please|teach|try|watch|i want to see|can you|could you|would you)\b/i;
+
+function isDescriptiveNotRequest(lower: string): boolean {
+  return DESCRIPTIVE_REGEX.test(lower) && !REQUEST_CUE_REGEX.test(lower);
+}
+
 /** Detect direct requests for the extra stage performances, even if an AI reply omits their name. */
 export function detectRequestedGesture(text: string): HuTaoGesture | null {
   const lower = text.toLowerCase();
+  const descriptive = isDescriptiveNotRequest(lower);
+
   if (/\bwave[\s-]*dance\b|\barm[\s-]*wave\b/.test(lower)) return 'wave-dance';
-  if (/\b(samba|latin\s+dance)\b/.test(lower)) return 'samba';
+  if (/(samba|latin\s+dance)/.test(lower) && !descriptive) return 'samba';
   if (/\b(bashful|shy|embarrassed|embarrassing|blush(ing)?|flustered)\b/.test(lower)) {
     return 'bashful';
   }
   if (/\b(catwalk|runway(?:\s+walk)?|model\s+walk|fashion\s+walk)\b/.test(lower)) {
     return 'catwalk';
   }
+  // "cheer me up" is comfort, not a dance cue, when the user is clearly hurting.
   if (/\b(cheer\s+me\s+up|do\s+a\s+cheer|celebrate|victory\s+pose)\b/.test(lower)) {
-    return 'cheer';
+    return hasEmotionalDistress(lower) ? null : 'cheer';
   }
   if (/\b(walk\s+in\s+place|take\s+a\s+(?:little\s+)?walk|go\s+for\s+a\s+walk|show\s+me\s+(?:a\s+)?walk|do\s+(?:a\s+)?walk|walk\s+for\s+me|stroll)\b/.test(lower)) {
     return 'walk';
@@ -73,8 +104,12 @@ export function parseEmotionAndCleanText(raw: string): {
     }
   }
 
-  let gesture: HuTaoGesture = detectRequestedGesture(cleanText) ?? 'idle';
-  if (gesture === 'idle' && /\b(dance|hilichurl|sing|groove|rhythm|music)\b/.test(lower)) {
+  // Nothing said, nothing to act out. (Previously an empty string still fell through
+  // to the playful-emotion default and produced a 'nod'.)
+  let gesture: HuTaoGesture = cleanText.trim()
+    ? detectRequestedGesture(cleanText) ?? 'idle'
+    : 'idle';
+  if (gesture === 'idle' && cleanText.trim() && /\b(dance|hilichurl|sing|groove|rhythm|music)\b/.test(lower)) {
     gesture = 'dance';
   } else if (gesture === 'idle' && /\b(twirl|spin|outfit|dress|hat|butterfly|butterflies)\b/.test(lower)) {
     gesture = 'twirl';
@@ -90,7 +125,11 @@ export function parseEmotionAndCleanText(raw: string): {
     gesture = 'shrug';
   } else if (gesture === 'idle' && /\b(hmm|let me think|wonder|riddle|poem)\b/.test(lower)) {
     gesture = 'think';
-  } else if (gesture === 'idle' && (detectedEmotion === 'happy' || detectedEmotion === 'playful')) {
+  } else if (
+    gesture === 'idle' &&
+    cleanText.trim() &&
+    (detectedEmotion === 'happy' || detectedEmotion === 'playful')
+  ) {
     gesture = 'nod';
   }
 

@@ -3,6 +3,7 @@ node_modules/
 dist/
 dist-ssr/
 .vite/
+coverage/
 
 # Logs & TS incremental info
 *.log

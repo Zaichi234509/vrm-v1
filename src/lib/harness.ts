@@ -19,7 +19,7 @@
  */
 
 import type { HuTaoGesture } from '../types';
-import { HUTAO_SYSTEM_PROMPT, detectRequestedGesture } from './hutaoPersona';
+import { HUTAO_SYSTEM_PROMPT, detectRequestedGesture, hasEmotionalDistress } from './hutaoPersona';
 
 /* ------------------------------------------------------------------ */
 /* Harness components (the eight editable surfaces Harness² describes) */
@@ -482,17 +482,35 @@ export function saveHarnessMemory(memory: HarnessMemory): void {
 /* Compose: turn memory + intent into the prompt actually sent         */
 /* ------------------------------------------------------------------ */
 
+/**
+ * Names that are only lore when the message is *asking about* them.
+ *
+ * Bug B: the character's own name appears in almost every greeting, so matching
+ * `hu tao` unconditionally routed "Hello Hu Tao!" to lore mode. A name now counts as
+ * lore only alongside a question/lore cue, or in a possessive/explanatory shape
+ * ("Hu Tao's lore", "about Hu Tao", "who is Hu Tao").
+ */
+const STRONG_LORE_TERMS =
+  /\b(zhongli|qiqi|baizhu|xiao|childe|mora|wangsheng|funeral parlor|parlor consultant|adepti|genshin|liyue harbor|qixing|archon)\b/;
+const WEAK_LORE_TERMS = /\b(hu tao|hutao|parlor|funeral|liyue)\b/;
+const LORE_CUE =
+  /\b(tell me about|what is|what's|whats|who is|who's|whos|explain|history|lore|story|backstory|about|know about|origin)\b/;
+
+function hasLoreSubject(q: string): boolean {
+  if (STRONG_LORE_TERMS.test(q)) return true;
+  if (!WEAK_LORE_TERMS.test(q)) return false;
+  return LORE_CUE.test(q) || /\b(hu tao|hutao)'s\b/.test(q);
+}
+
 export function inferIntentFamily(text: string): IntentFamily {
   const q = text.toLowerCase();
-  // Care is checked before performance on purpose: "cheer me up, I'm exhausted"
-  // is a hurt user, not a request for the cheer animation.
-  if (
-    /\b(sad|tired|exhausted|stressed|stress|lonely|alone|anxious|anxiety|bad day|overwhelm|depress|scared|afraid|cry|crying|burn ?out|miss (her|him|them)|hopeless|cheer me up)\b/.test(
-      q
-    )
-  ) {
-    return 'care';
-  }
+  const explicitLore = hasLoreSubject(q);
+
+  // Care outranks performance: "cheer me up, I'm exhausted" is a hurt user, not a
+  // request for the cheer animation. The vocabulary lives in one place
+  // (`hasEmotionalDistress`) so gesture detection and intent routing never disagree.
+  if (hasEmotionalDistress(q) && !explicitLore) return 'care';
+
   if (detectRequestedGesture(q) || /\b(dance|sing|twirl|pose|perform|cheer|catwalk|samba|walk)\b/.test(q)) {
     return 'performance';
   }
@@ -504,13 +522,7 @@ export function inferIntentFamily(text: string): IntentFamily {
     return 'meta';
   }
   if (/\b(joke|funny|laugh|poem|poetry|rhyme|riddle|story|sing|hilichurl)\b/.test(q)) return 'fun';
-  if (
-    /\b(zhongli|qiqi|baizhu|xiao|childe|mora|wangsheng|liyue|genshin|vision|adepti|parlor|funeral|consultant)\b/.test(
-      q
-    )
-  ) {
-    return 'lore';
-  }
+  if (explicitLore) return 'lore';
   return 'greeting';
 }
 
