@@ -17,6 +17,19 @@ Click **Free APIs** in the top-right of the chat panel to switch between:
 9. **Ollama / LM Studio** (`Local` — connect to `http://localhost:11434/v1`)
 10. **In-Browser WebGPU / WASM** (`Offline` — `@mlc-ai/web-llm` & `@huggingface/transformers`)
 
+## Harness² Lab — self-tuning prompt (`Flask` button)
+
+Based on [`google-research/harness2`](https://github.com/google-research/harness2), the research framework for *recursive agent harnessing*: instead of retraining weights, you rewrite the agent's harness (system prompt, guardrails, memory, tool guidance, subagents, skills, scripts, plugins) and keep only the edits that measurably help.
+
+The upstream project is a Python 3.12 benchmark runner, so it cannot execute inside this Vite app. Its core loop is ported to the browser in `src/lib/harness.ts` and runs against whichever free provider you have selected:
+
+1. **Baseline** — the current harness answers an 8-task probe suite (greeting, performance, care, lore, fun, meta).
+2. **Propose** — failed checks select candidate patches from a catalog keyed to the eight harness components.
+3. **Probe** — every candidate is re-generated for real on the failing tasks and scored by a deterministic checker (emotion-tag contract, motion vocabulary, no scripted stage directions, character integrity, care tone, brevity, lore grounding). Only patches that raise the pass rate are kept.
+4. **Compose** — kept rules are re-verified across the suite, then persisted in `localStorage` as lessons. Every later chat message gets a prompt composed for its inferred intent (care / performance / meta / lore / fun / greeting) plus the learned rules.
+
+Open it with the **Harness²** button in the header. A full pass costs roughly 20–30 model calls; the Lab shows the per-task before/after scores, and you can toggle the learned rules off or reset them at any time.
+
 ## Hu Tao VRM Interactions
 
 - Tap Hu Tao to trigger a randomized head-pat reaction.

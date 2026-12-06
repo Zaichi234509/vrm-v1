@@ -6,6 +6,7 @@ import {
   Camera,
   ChevronDown,
   ChevronUp,
+  FlaskConical,
   Flower2,
   Loader2,
   Maximize2,
@@ -23,9 +24,11 @@ import {
 } from 'lucide-react';
 import { VrmStage } from './components/VrmStage';
 import { ApiSettingsModal } from './components/ApiSettingsModal';
+import { HarnessLabModal } from './components/HarnessLabModal';
 import { useMediaQuery } from './hooks/useMediaQuery';
 import { aiEngine } from './lib/localAiEngine';
 import { detectRequestedGesture, QUICK_PROMPTS } from './lib/hutaoPersona';
+import { resetHarnessMemory, type HarnessMemory } from './lib/harness';
 import type {
   AIProviderSettings,
   AIStatus,
@@ -130,6 +133,8 @@ export default function App() {
     aiEngine.getSettings()
   );
   const [showApiModal, setShowApiModal] = useState(false);
+  const [showHarnessLab, setShowHarnessLab] = useState(false);
+  const [harnessMemory, setHarnessMemory] = useState<HarnessMemory>(aiEngine.getHarness());
   const [headPatToast, setHeadPatToast] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
@@ -382,6 +387,20 @@ export default function App() {
         {/* Actions */}
         <div className="flex shrink-0 items-center gap-2">
           <span className={`h-2 w-2 rounded-full lg:hidden ${statusDotClass}`} />
+          <button
+            type="button"
+            onClick={() => setShowHarnessLab(true)}
+            title="Harness² Lab — self-tune Hu Tao's prompt"
+            className="glass relative flex min-h-[36px] items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-white/10 active:scale-95"
+          >
+            <FlaskConical className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Harness²</span>
+            {harnessMemory.lessons.length > 0 && (
+              <span className="rounded-full bg-emerald-500/25 px-1.5 text-[10px] font-bold text-emerald-300">
+                {harnessMemory.lessons.length}
+              </span>
+            )}
+          </button>
           <button
             type="button"
             onClick={() => setShowApiModal(true)}
@@ -1052,6 +1071,22 @@ export default function App() {
         settings={providerSettings}
         onClose={() => setShowApiModal(false)}
         onSave={(next) => void handleSaveSettings(next)}
+      />
+
+      {/* Harness² Lab — Propose → Probe → Compose self-tuning */}
+      <HarnessLabModal
+        open={showHarnessLab}
+        memory={harnessMemory}
+        providerLabel={providerSettings.provider === 'webgpu' ? aiStatus.modelLabel : aiStatus.modelLabel}
+        onClose={() => setShowHarnessLab(false)}
+        onTune={(opts) => aiEngine.tuneHarness(opts)}
+        onMemoryChange={(next) => {
+          aiEngine.updateHarness(next);
+          setHarnessMemory(next);
+        }}
+        onReset={() => {
+          setHarnessMemory(resetHarnessMemory());
+        }}
       />
     </div>
   );
