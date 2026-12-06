@@ -260,6 +260,62 @@ pass). Lessons already learned were unaffected and were not removed.
 `npm run build` → success (11.19 s). Coverage: overall 88.87% stmts / 89.61% branch;
 `harness.ts` 97.6% / 94%.
 
+
+### 2026-12-06 — Phase 13.5: full branch coverage for the offline persona
+
+**Branch / commit.** `arena/d1a19ebf-vrm-v1`, based on `60c2aeb` (PR #9 merge).
+
+**Scope.** `generateInstantHuTaoReply()` in `src/lib/hutaoPersona.ts` — 17 ordered branches
+occupied by 15 distinct responses — plus the remaining gesture-derivation and emotion-inference
+branches of `parseEmotionAndCleanText()`.
+
+**Branch map now covered:** wave-dance, samba, bashful, catwalk, walk, cheer (gesture block) →
+greeting → self-introduction → poem → Zhongli/Morax → Qiqi/Baizhu → dance → twirl → ghost → care
+(sad/tired/stressed/exhausted/lonely/bad day/anxious) → joke → time/date → generic fallback, plus
+the fallback's echo-and-trim behaviour and empty/whitespace input.
+
+**Bug found and fixed — words inside words.** Three regexes in `generateInstantHuTaoReply` had no
+word boundaries, while the equivalent ones in `parseEmotionAndCleanText` did. The twirl pattern
+`/twirl|spin|outfit|hat/` matched the `hat` inside **"w-hat"**, so:
+
+| Input | Before | After |
+| --- | --- | --- |
+| "What time is it?" | `twirl` — a spinning dance instead of the clock | `think` + pocket watch |
+| "What's the date today?" | `twirl` | `think` + pocket watch |
+| "update my notes" | `think` + pocket-watch answer | generic fallback (`nod`) |
+
+Fixed by anchoring `/\b(twirl|spin|outfit|hat)\b/` and, for consistency, the poem and
+time/date patterns. Scoped to this function only: `parseEmotionAndCleanText` was already anchored,
+so cloud replies are unaffected.
+
+**Tests: 135 → 206 (+71).** All additions are in `src/lib/__tests__/hutaoPersona.test.ts`,
+grouped by branch: gesture precedence, greeting, self-introduction, poem, Liyue characters,
+playful branches, care, date/time (with `vi.useFakeTimers()` for a deterministic clock), generic
+fallback, content safety (no leaked `[tag]`, valid emotion/gesture, determinism), plus tables for
+the remaining gesture and emotion branches.
+
+**Coverage (`hutaoPersona.ts`).**
+
+| Metric | Before | After |
+| --- | --- | --- |
+| Statements | 62.55% | **99.14%** |
+| Branches | 79.77% | **97.93%** |
+| Functions | 100% | 100% |
+
+Project-wide: 88.87% → **97.98%** statements.
+
+**Remaining uncovered (lines 95, 113)** — deliberately not chased. Line 95 is the `angry`
+inference branch, which only fires when the *reply* text contains "hmph"/"rude" and no earlier
+playful/happy/surprised pattern matched; every realistic phrasing of that kind also matches an
+earlier pattern, so a test for it would have to assert unreachable composition. Line 113 is a
+`?? 'idle'` guard whose left side is always defined. Testing either would be testing the coverage
+tool, not the product.
+
+**Verification.** `npm run test` → **206/206**. `./node_modules/.bin/tsc --noEmit` → clean.
+`npm run build` → success (11.89 s, same pre-existing chunk warning). Regressions re-checked by
+script: greeting/greeting/lore/care routing unchanged, genuine cheer still plays, descriptive
+samba still returns `null`.
+
 ---
 
 ## 4. Current implementation status
@@ -272,7 +328,7 @@ pass). Lessons already learned were unaffected and were not removed.
 | Auto-fallback chain | Working | Selected provider → Pollinations → offline persona |
 | In-browser WebGPU/WASM | Partially verified | Code paths exist and build; large model downloads not exercised in this environment |
 | Harness² Lab | Working | Loop verified headless; a live-provider pass still needs manual testing |
-| Automated tests | Working | Vitest 3.2.7, 135 tests across 3 files (`npm run test`) |
+| Automated tests | Working | Vitest 3.2.7, 206 tests across 3 files (`npm run test`) |
 | Development documentation | Added 2026-12-06 | This file |
 
 ---
@@ -309,8 +365,7 @@ pass). Lessons already learned were unaffected and were not removed.
 
 - [x] ~~Add a test runner (Vitest)…~~ **Done 2026-12-06.**
 - [x] ~~Tests for `runHarnessLoop` with a fake `generate`~~ **Done 2026-12-06 (21 tests).**
-- [ ] Add tests for `generateInstantHuTaoReply` branches not yet covered (only 4 of its ~14
-      branches are asserted).
+- [x] ~~Tests for `generateInstantHuTaoReply` branches~~ **Done 2026-12-06 (71 tests, 99.14%).**
 - [x] ~~Fix the absence-check scoring weakness~~ **Done 2026-12-06** (`MIN_SUBSTANTIVE_WORDS`).
 - [ ] Optional: a stronger substance signal than word count (e.g. require the reply to name
       the topic, or a cheap similarity check against the probe prompt).
@@ -339,11 +394,11 @@ pass). Lessons already learned were unaffected and were not removed.
 
 ## 8. How to continue
 
-**Recommended next task (updated 2026-12-06, after Phase 13.4):** raise
-`generateInstantHuTaoReply` coverage in `src/lib/hutaoPersona.ts` (only ~4 of ~14 branches are
-asserted, and it is the last file under 63% coverage). It needs no network, so the existing
-Vitest setup covers it as-is. Scoring is now consistent; the only remaining scoring nuance is
-documented in §5 item 8 and is optional.
+**Recommended next task (updated 2026-12-06, after Phase 13.5):** audit the *other* regexes in
+`hutaoPersona.ts` and `harness.ts` for the same missing-word-boundary class of bug that produced
+the "what" → "hat" twirl. A single test per keyword group (feeding a word that merely *contains*
+the keyword) would have caught it, and the same pattern is used in ~12 more places. Second
+priority: the previously noted substance-detection nuance in §5 item 8.
 
 **Before any UI work:** run `npm run build` to confirm the tree is green.
 

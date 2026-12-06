@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   detectRequestedGesture,
   generateInstantHuTaoReply,
@@ -71,6 +71,13 @@ describe('parseEmotionAndCleanText — emotion tag handling', () => {
     expect(parseEmotionAndCleanText('Ha! A coupon for one free coffin!').emotion).toBe('playful');
   });
 
+  it.each([
+    ['Whoa, wait what happened?!', 'surprised'],
+    ['Hmph, that was rude of you', 'angry'],
+  ] as const)('infers %s from "%s" when no tag is present', (raw, expected) => {
+    expect(parseEmotionAndCleanText(raw).emotion).toBe(expected);
+  });
+
   it('returns safe defaults for an empty response', () => {
     const result = parseEmotionAndCleanText('');
 
@@ -99,6 +106,19 @@ describe('parseEmotionAndCleanText — gesture derivation', () => {
     expect(parseEmotionAndCleanText('[neutral] Hmm, let me think about this riddle.').gesture).toBe(
       'think'
     );
+  });
+
+  it.each([
+    ['[happy] Thank you, what an honor', 'bow'],
+    ['[happy] Welcome to the parlor', 'wave'],
+    ['[happy] Hooray, let us jump and get excited', 'jump'],
+    ['[playful] Oops, who knows where my mora went', 'shrug'],
+    ['[neutral] Hmm, let me think about this riddle', 'think'],
+    ['[playful] Your outfit and dress are lovely', 'twirl'],
+    ['[happy] Boo, a funeral coffin spirit', 'spooky'],
+    ['[happy] Yay, that was awesome', 'jump'],
+  ] as const)('derives %s from "%s"', (raw, expected) => {
+    expect(parseEmotionAndCleanText(raw).gesture).toBe(expected);
   });
 
   it('never returns an invalid gesture', () => {
@@ -207,5 +227,273 @@ describe('generateInstantHuTaoReply — offline persona', () => {
     const b = generateInstantHuTaoReply('Tell me a spooky joke');
 
     expect(a).toEqual(b);
+  });
+});
+
+/**
+ * Full branch coverage for the offline persona.
+ *
+ * `generateInstantHuTaoReply` is an ordered chain: gesture requests are checked first,
+ * then keyword categories, then a generic fallback. Each test below pins one branch by
+ * asserting the concrete text, emotion and gesture it returns — not merely "something".
+ */
+describe('generateInstantHuTaoReply — gesture requests win over keywords', () => {
+  it.each([
+    ['Do your wave dance!', 'wave-dance', 'happy'],
+    ['Show me an arm wave.', 'wave-dance', 'happy'],
+    ['Do your samba!', 'samba', 'happy'],
+    ['I want the latin dance', 'samba', 'happy'],
+    ['Show me your bashful pose', 'bashful', 'playful'],
+    ['Do your catwalk', 'catwalk', 'playful'],
+    ['Take a little walk with me', 'walk', 'happy'],
+    ['Do a cheer for the crowd', 'cheer', 'happy'],
+  ] as const)('"%s" answers as %s/%s', (input, gesture, emotion) => {
+    const reply = generateInstantHuTaoReply(input);
+
+    expect(reply.gesture).toBe(gesture);
+    expect(reply.emotion).toBe(emotion);
+    expect(reply.text.length).toBeGreaterThan(20);
+  });
+
+  it('gives each gesture its own line rather than one shared reply', () => {
+    const texts = new Set(
+      ['samba', 'bashful', 'catwalk', 'walk', 'cheer', 'wave dance'].map(
+        (g) => generateInstantHuTaoReply(`Do your ${g}`).text
+      )
+    );
+
+    expect(texts.size).toBe(6);
+  });
+});
+
+describe('generateInstantHuTaoReply — greeting branch', () => {
+  it.each(['Hi there!', 'Hello Hu Tao!', 'hey', 'yo', 'Good morning, Hu Tao!', 'sup'])(
+    '"%s" greets with a wave',
+    (input) => {
+      const reply = generateInstantHuTaoReply(input);
+
+      expect(reply.gesture).toBe('wave');
+      expect(reply.emotion).toBe('playful');
+      expect(reply.text).toContain('Wangsheng Funeral Parlor');
+      expect(reply.text).toContain('Hu Tao');
+    }
+  );
+});
+
+describe('generateInstantHuTaoReply — self-introduction branch', () => {
+  it.each(['Who are you?', 'Please introduce yourself', "What's your name?", 'tell me about yourself'])(
+    '"%s" introduces herself with a bow',
+    (input) => {
+      const reply = generateInstantHuTaoReply(input);
+
+      expect(reply.gesture).toBe('bow');
+      expect(reply.emotion).toBe('happy');
+      expect(reply.text).toContain('77th Director');
+      expect(reply.text).toContain('poet laureate');
+    }
+  );
+});
+
+describe('generateInstantHuTaoReply — poem branch', () => {
+  it('recites a four-line verse for a poem request', () => {
+    const reply = generateInstantHuTaoReply('Recite a poem for me');
+
+    expect(reply.emotion).toBe('happy');
+    expect(reply.gesture).toBe('spooky');
+    // The verse is quoted, so it spans multiple lines.
+    expect(reply.text.split('\n').length).toBeGreaterThan(3);
+    expect(reply.text).toContain('plum-blossom');
+  });
+
+  it.each(['write a rhyme', 'sing me a song', 'do the hilichurl thing'])(
+    '"%s" still reaches the verse branch',
+    (input) => {
+      expect(generateInstantHuTaoReply(input).gesture).toBe('spooky');
+    }
+  );
+});
+
+describe('generateInstantHuTaoReply — Liyue character branches', () => {
+  it('teases Zhongli about his wallet', () => {
+    const reply = generateInstantHuTaoReply('Tell me about Zhongli');
+
+    expect(reply.emotion).toBe('surprised');
+    expect(reply.gesture).toBe('think');
+    expect(reply.text).toContain('wallet');
+  });
+
+  it('answers a Morax question through the same branch', () => {
+    expect(generateInstantHuTaoReply('Is Morax real?').text).toContain('consultant');
+  });
+
+  it('is fond of Qiqi', () => {
+    const reply = generateInstantHuTaoReply('How is Qiqi doing?');
+
+    expect(reply.emotion).toBe('playful');
+    expect(reply.gesture).toBe('spooky');
+    expect(reply.text).toContain('coconut milk');
+  });
+
+  it.each(['where is baizhu', 'bubu pharmacy hours'])('"%s" reaches the Qiqi branch', (input) => {
+    expect(generateInstantHuTaoReply(input).text).toContain('Qiqi');
+  });
+});
+
+describe('generateInstantHuTaoReply — playful branches', () => {
+  it('dances on request', () => {
+    const reply = generateInstantHuTaoReply('Do a silly dance');
+
+    expect(reply.gesture).toBe('dance');
+    expect(reply.emotion).toBe('happy');
+    expect(reply.text).toContain('hilichurl');
+  });
+
+  it('twirls when asked about her hat', () => {
+    const reply = generateInstantHuTaoReply('Spin around and show your hat');
+
+    expect(reply.gesture).toBe('twirl');
+    expect(reply.emotion).toBe('playful');
+    expect(reply.text).toContain('plum blossoms');
+  });
+
+  it('plays a ghost prank', () => {
+    const reply = generateInstantHuTaoReply('Boo! Are you a scary ghost?');
+
+    expect(reply.gesture).toBe('spooky');
+    expect(reply.emotion).toBe('playful');
+    expect(reply.text).toContain('Boo Tao');
+  });
+
+  it('tells a joke', () => {
+    const reply = generateInstantHuTaoReply('Tell me a joke');
+
+    expect(reply.gesture).toBe('wave');
+    expect(reply.emotion).toBe('happy');
+    expect(reply.text).toContain('liars');
+  });
+});
+
+describe('generateInstantHuTaoReply — care branch', () => {
+  it.each([
+    'I am so sad',
+    'I feel tired today',
+    'I am stressed about work',
+    'I feel exhausted',
+    'I am lonely tonight',
+    'I had a bad day',
+    'I feel anxious',
+  ])('"%s" gets the gentle pep talk, not a joke', (input) => {
+    const reply = generateInstantHuTaoReply(input);
+
+    expect(reply.emotion).toBe('sad');
+    expect(reply.gesture).toBe('nod');
+    expect(reply.text).toContain('deep breath');
+    expect(reply.text).not.toContain('coupon');
+  });
+
+  it('does not play the cheer animation for a hurting user', () => {
+    const reply = generateInstantHuTaoReply("I'm exhausted. Can you cheer me up?");
+
+    expect(reply.gesture).not.toBe('cheer');
+    expect(reply.emotion).toBe('sad');
+  });
+});
+
+describe('generateInstantHuTaoReply — date/time branch', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('answers "what time is it" with the pocket watch', () => {
+    /**
+     * Regression: this used to fall into the twirl branch, because the twirl pattern
+     * matched "hat" inside the word "w-hat" (no word boundaries).
+     */
+    const reply = generateInstantHuTaoReply('What time is it?');
+
+    expect(reply.gesture).toBe('think');
+    expect(reply.emotion).toBe('happy');
+    expect(reply.text).toContain('pocket watch');
+  });
+
+  it('answers a date question with the pocket watch', () => {
+    expect(generateInstantHuTaoReply("What's the date today?").text).toContain('pocket watch');
+  });
+
+  it('reports a stable clock under fake timers', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-06T09:30:00'));
+
+    const reply = generateInstantHuTaoReply('Current time please');
+
+    expect(reply.text).toMatch(/\d{1,2}:\d{2}/);
+    expect(reply.text).toContain('2026');
+    expect(reply.text).toContain('pocket watch');
+  });
+});
+
+describe('generateInstantHuTaoReply — generic fallback', () => {
+  it('echoes an unsupported question and offers the Neural Brain', () => {
+    const reply = generateInstantHuTaoReply('I like trains');
+
+    expect(reply.emotion).toBe('playful');
+    expect(reply.gesture).toBe('nod');
+    expect(reply.text).toContain('I like trains');
+    expect(reply.text).toContain('Neural Brain');
+  });
+
+  it('trims the echoed text', () => {
+    expect(generateInstantHuTaoReply('   spaces around   ').text).toContain('"spaces around"');
+  });
+
+  it('still answers an empty message without throwing', () => {
+    const reply = generateInstantHuTaoReply('');
+
+    expect(reply.emotion).toBe('playful');
+    expect(reply.text.length).toBeGreaterThan(20);
+  });
+
+  it('handles whitespace-only input the same way as empty input', () => {
+    expect(generateInstantHuTaoReply('   ').text).toBe(generateInstantHuTaoReply('').text);
+  });
+
+  it('falls back for a lore question it has no dedicated branch for', () => {
+    // The offline persona has no lore answer; intent routing (harness.ts) is what tags
+    // such a message as lore. This pins the graceful fallback rather than inventing one.
+    const reply = generateInstantHuTaoReply("Tell me about Hu Tao's lore");
+
+    expect(reply.emotion).toBe('playful');
+    expect(reply.text).toContain('Neural Brain');
+  });
+});
+
+describe('generateInstantHuTaoReply — content safety', () => {
+  const samples = [
+    'Hello Hu Tao!',
+    'Do your samba!',
+    'Tell me about Zhongli',
+    'I am sad',
+    'What time is it?',
+    'I like trains',
+  ];
+
+  it.each(samples)('"%s" never leaks an emotion tag into the visible text', (input) => {
+    // The UI parses tags from *cloud* replies; offline replies must already be clean.
+    expect(generateInstantHuTaoReply(input).text).not.toMatch(/^\s*\[/);
+  });
+
+  it.each(samples)('"%s" returns a valid emotion and gesture', (input) => {
+    const reply = generateInstantHuTaoReply(input);
+
+    expect(['neutral', 'happy', 'playful', 'surprised', 'angry', 'sad']).toContain(
+      reply.emotion
+    );
+    expect(reply.gesture).not.toBe('idle');
+  });
+
+  it('is deterministic across repeated calls', () => {
+    expect(generateInstantHuTaoReply('Tell me a joke')).toEqual(
+      generateInstantHuTaoReply('Tell me a joke')
+    );
   });
 });
