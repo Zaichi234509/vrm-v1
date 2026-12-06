@@ -211,7 +211,7 @@ export function generateInstantHuTaoReply(userText: string): {
     };
   }
 
-  if (/poem|poetry|rhyme|song|hilichurl/.test(q)) {
+  if (/\b(poem|poetry|rhyme|song|hilichurl)\b/.test(q)) {
     return {
       text: 'Ahem! *clears throat dramatically*\n\n"Crimson蝴蝶 dance upon the evening breeze,\nLanterns glow warm beneath plum-blossom trees;\nAsk not why tomorrow hurries on its way—\nSmile bright, drink hot tea, and treasure today!"\n\nHehe~ Not bad on the spot, right?',
       emotion: 'happy',
@@ -243,7 +243,9 @@ export function generateInstantHuTaoReply(userText: string): {
     };
   }
 
-  if (/twirl|spin|outfit|hat/.test(q)) {
+  // Anchored on purpose: unanchored, "hat" matched inside words like "what" and
+  // "whatever", so "What time is it?" twirled instead of reading the clock.
+  if (/\b(twirl|spin|outfit|hat)\b/.test(q)) {
     return {
       text: 'Ta-da~! One full 360-degree Director spin! Notice the plum blossoms on my hat? Hand-picked and personally cared for by yours truly!',
       emotion: 'playful',
@@ -275,7 +277,7 @@ export function generateInstantHuTaoReply(userText: string): {
     };
   }
 
-  if (/time|date|today/.test(q)) {
+  if (/\b(time|date|today)\b/.test(q)) {
     const now = new Date();
     return {
       text: `Let me peek at my parlor pocket watch! Right now it's ${now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} on ${now.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}. Plenty of time left to make today memorable!`,
