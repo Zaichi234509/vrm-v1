@@ -14,7 +14,7 @@ export class VrmExpressionController {
   private nextBlink = 2;
   private blinkStart = -1;
 
-  update(manager: Expressions | null | undefined, emotion: HuTaoEmotion, talking: boolean, elapsed: number, dt: number): void {
+  update(manager: Expressions | null | undefined, emotion: HuTaoEmotion, talking: boolean, elapsed: number, dt: number, forceBlink = false): void {
     if (!manager) return;
     const targets: Record<string, number> = {
       happy: emotion === 'happy' ? 0.92 : 0,
@@ -37,7 +37,7 @@ export class VrmExpressionController {
     }
     const progress = (elapsed - this.blinkStart) / 0.14;
     const blink = this.blinkStart >= 0 && progress >= 0 && progress <= 1 ? Math.sin(progress * Math.PI) : 0;
-    set('blink', this.weights.happy > 0.55 ? 0 : blink);
+    set('blink', forceBlink ? 1 : this.weights.happy > 0.55 ? 0 : blink);
     set('aa', talking ? Math.max(0, Math.sin(elapsed * 14.5)) * 0.65 : 0);
     set('oh', talking ? Math.max(0, Math.sin(elapsed * 9.3 + 1.4)) * 0.42 : 0);
     set('ih', talking ? Math.max(0, Math.sin(elapsed * 11.7 + 2.8)) * 0.3 : 0);

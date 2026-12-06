@@ -9,6 +9,16 @@ import { VrmGestureController } from '../lib/vrm/vrmGestureController';
 import { loadVrmModel } from '../lib/vrm/vrmLoader';
 import { inspectRig, supportsGesture, type RigCapabilities } from '../lib/vrm/rigCapabilities';
 
+export interface StageDiagnostics {
+  webgl: 'initializing' | 'ready' | 'error';
+  model: 'loading' | 'ready' | 'error';
+  rendered: boolean;
+  humanoid: boolean;
+  rig: RigCapabilities | null;
+  expressions: string[];
+  error: string | null;
+}
+
 interface VrmStageProps {
   vrmUrl: string;
   emotion: HuTaoEmotion;
@@ -21,6 +31,8 @@ interface VrmStageProps {
   cameraPreset: CameraPreset;
   elevationOffset?: number;
   onHeadPat?: () => void;
+  onDiagnostics?: (status: StageDiagnostics) => void;
+  testBlink?: boolean;
 }
 
 /**
@@ -146,7 +158,13 @@ export function VrmStage({
   cameraPreset,
   elevationOffset = 0,
   onHeadPat,
+  onDiagnostics,
+  testBlink = false,
 }: VrmStageProps) {
+  const diagnosticsRef = useRef(onDiagnostics);
+  diagnosticsRef.current = onDiagnostics;
+  const blinkRef = useRef(testBlink);
+  blinkRef.current = testBlink;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [loadProgress, setLoadProgress] = useState<number>(0);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -265,6 +283,12 @@ export function VrmStage({
     if (!container) return;
 
     let disposed = false;
+    let diagnostics: StageDiagnostics = { webgl: 'initializing', model: 'loading', rendered: false, humanoid: false, rig: null, expressions: [], error: null };
+    const report = (patch: Partial<StageDiagnostics>) => {
+      diagnostics = { ...diagnostics, ...patch };
+      diagnosticsRef.current?.(diagnostics);
+    };
+    report({});
     let currentVrm: VRM | null = null;
     let rigCapabilities: RigCapabilities | null = null;
     const reducedMotion =
@@ -282,8 +306,10 @@ export function VrmStage({
     } catch (error) {
       console.error('WebGL initialization failed:', error);
       setLoadError('3D rendering is unavailable in this browser. Chat is still available.');
+      report({ webgl: 'error', model: 'error', error: error instanceof Error ? error.message : String(error) });
       return;
     }
+    report({ webgl: 'ready' });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(container.clientWidth, container.clientHeight);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -747,6 +773,8 @@ export function VrmStage({
 
         currentVrm = vrm;
         rigCapabilities = inspectRig(vrm.humanoid);
+        report({ model: 'ready', humanoid: !!vrm.humanoid, rig: rigCapabilities,
+          expressions: Object.keys(vrm.expressionManager?.expressionMap ?? {}), error: null });
         if (!rigCapabilities.hips || !rigCapabilities.head) {
           console.warn('VRM rig is missing hips or head; some movements are unavailable.');
           setRigWarning('This model is missing key bones; some movements are unavailable.');
@@ -762,6 +790,7 @@ export function VrmStage({
       },
       onError: (err) => {
         console.error('Failed to load VRM:', err);
+        report({ model: 'error', error: err instanceof Error ? err.message : String(err) });
         setLoadError(err instanceof Error && err.message.includes('no VRM metadata')
           ? err.message : 'Could not load Hu Tao VRM model. Check public/hutao.vrm.');
       },
@@ -1465,12 +1494,13 @@ export function VrmStage({
         applyBoneDamped(humanoid, 'rightFoot', rFootRx, 0, 0, 13, dt);
 
         // Procedural mouth motion follows speech activity; it is not phoneme synchronization.
-        expressionController.update(expManager, emotionRef.current, talkingRef.current, elapsed, dt);
+        expressionController.update(expManager, emotionRef.current, talkingRef.current, elapsed, dt, blinkRef.current);
 
         currentVrm.update(dt);
       }
 
       renderer.render(scene, camera);
+      if (!diagnostics.rendered) report({ rendered: true });
 
       if (fixedTime !== null) {
         renderer.setAnimationLoop(null);
