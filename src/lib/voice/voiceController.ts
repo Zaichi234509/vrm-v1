@@ -8,11 +8,12 @@ export class VoiceController {
     private readonly synth: SpeechSynthesis | null,
     private readonly makeUtterance: ((text: string) => SpeechSynthesisUtterance) | null,
     private readonly onSpeaking: (speaking: boolean) => void,
+    private readonly onError?: (message: string) => void,
   ) {}
 
   get available(): boolean { return !!this.synth && !!this.makeUtterance && !this.disposed; }
 
-  speak(id: string, text: string): boolean {
+  speak(id: string, text: string, selectedVoice?: SpeechSynthesisVoice): boolean {
     if (!this.available || !text.trim() || this.spokenIds.has(id)) return false;
     this.stop();
     const generation = this.generation;
@@ -26,15 +27,19 @@ export class VoiceController {
       try { voices = this.synth!.getVoices(); } catch { /* browser default voice remains usable */ }
       const english = voices.filter((voice) => /^en(?:-|$)/i.test(voice.lang));
       const preferred = english.find((voice) => /female|samantha|zira|jenny|aria|susan/i.test(voice.name));
-      utterance.voice = preferred ?? english[0] ?? null;
+      utterance.voice = selectedVoice ?? preferred ?? english[0] ?? null;
       utterance.onstart = () => { if (!this.disposed && generation === this.generation) this.onSpeaking(true); };
       const finish = () => { if (!this.disposed && generation === this.generation) this.onSpeaking(false); };
       utterance.onend = finish;
-      utterance.onerror = finish;
+      utterance.onerror = (event) => {
+        if (!this.disposed && generation === this.generation) this.onError?.(event.error || 'Speech playback failed');
+        finish();
+      };
       this.synth!.speak(utterance);
       this.spokenIds.add(id);
       return true;
-    } catch {
+    } catch (error) {
+      this.onError?.(error instanceof Error ? error.message : 'Speech playback failed');
       this.onSpeaking(false);
       return false;
     }
@@ -53,9 +58,9 @@ export class VoiceController {
   }
 }
 
-export function createBrowserVoiceController(onSpeaking: (speaking: boolean) => void): VoiceController {
+export function createBrowserVoiceController(onSpeaking: (speaking: boolean) => void, onError?: (message: string) => void): VoiceController {
   if (typeof window === 'undefined' || !window.speechSynthesis || typeof SpeechSynthesisUtterance === 'undefined') {
-    return new VoiceController(null, null, onSpeaking);
+    return new VoiceController(null, null, onSpeaking, onError);
   }
-  return new VoiceController(window.speechSynthesis, (text) => new SpeechSynthesisUtterance(text), onSpeaking);
+  return new VoiceController(window.speechSynthesis, (text) => new SpeechSynthesisUtterance(text), onSpeaking, onError);
 }

@@ -41,3 +41,12 @@ describe('VrmExpressionController', () => {
     expect(m.values.get('blink')).toBeGreaterThan(0.9);
   });
 });
+
+it('allows a manual blink override and releases it without changing normal automatic blinking', () => {
+  const ctrl = new VrmExpressionController();
+  const m = manager(['blink', 'happy']);
+  ctrl.update(m, 'happy', false, 0, 0.2, true);
+  expect(m.values.get('blink')).toBe(1);
+  ctrl.update(m, 'neutral', false, 0.1, 0.2, false);
+  expect(m.values.get('blink')).toBe(0);
+});

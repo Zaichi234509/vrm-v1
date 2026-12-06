@@ -111,4 +111,20 @@ describe('VrmStage lifecycle with mocked renderer', () => {
     view.unmount();
   });
 
+  it('reports real stage lifecycle signals without claiming model visibility', () => {
+    const report = vi.fn();
+    const view = render(<VrmStage {...props} onDiagnostics={report} />);
+    expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ webgl: 'ready', model: 'loading', rendered: false }));
+    const scene = new THREE.Group();
+    const humanoid = { getNormalizedBoneNode: () => new THREE.Object3D() };
+    act(() => fakes.loaders[0].success({ scene, userData: { vrm: { scene, humanoid, expressionManager: { expressionMap: { happy: {} } }, update: vi.fn() } } }));
+    expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ model: 'ready', humanoid: true, expressions: ['happy'], rendered: false }));
+    // The fake renderer confirms only that a render call returns, not actual pixels.
+    const frame = fakes.renderers[0].setAnimationLoop.mock.calls[0][0];
+    // Expression controller needs the manager interface, just as in a real VRM.
+    // No frame here: readiness and rendering are intentionally independent signals.
+    expect(typeof frame).toBe('function');
+    view.unmount();
+  });
+
 });
