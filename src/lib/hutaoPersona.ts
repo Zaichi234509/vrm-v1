@@ -46,7 +46,7 @@ export function detectRequestedGesture(text: string): HuTaoGesture | null {
   const descriptive = isDescriptiveNotRequest(lower);
 
   if (/\bwave[\s-]*dance\b|\barm[\s-]*wave\b/.test(lower)) return 'wave-dance';
-  if (/(samba|latin\s+dance)/.test(lower) && !descriptive) return 'samba';
+  if (/\b(samba|latin\s+dance)\b/.test(lower) && !descriptive) return 'samba';
   if (/\b(bashful|shy|embarrassed|embarrassing|blush(ing)?|flustered)\b/.test(lower)) {
     return 'bashful';
   }
@@ -235,7 +235,8 @@ export function generateInstantHuTaoReply(userText: string): {
     };
   }
 
-  if (/dance|hilichurl|sing|groove/.test(q)) {
+  // Match singing and dance prefixes without finding "sing" inside "using".
+  if (/\b(dance|hilichurl|sing|groove)/.test(q)) {
     return {
       text: 'Silly-churl, billy-churl, silly-billy hilichurl~! ♪ Hehe, watch my footwork! Nothing gets the spirits in a good mood faster than a little Wangsheng parlor dance!',
       emotion: 'happy',
@@ -253,7 +254,7 @@ export function generateInstantHuTaoReply(userText: string): {
     };
   }
 
-  if (/ghost|boo|scary|spooky|spirit/.test(q)) {
+  if (/\b(ghosts?|boo+|scary|spooky|spirits?)\b/.test(q)) {
     return {
       text: 'Booo~! Did I getcha? Hehe, my little ghost buddy Boo Tao says you didn’t even flinch! Spirits aren’t scary once you realize they’re mostly just lingering memories looking for a warm lantern.',
       emotion: 'playful',
@@ -261,7 +262,7 @@ export function generateInstantHuTaoReply(userText: string): {
     };
   }
 
-  if (/sad|tired|stressed|exhausted|lonely|bad day|anxious/.test(q)) {
+  if (/\b(sad(?:ly|ness)?|tired|stressed|exhausted|lonely|bad day|anxious)\b/.test(q)) {
     return {
       text: "Hey... slow down and take a deep breath with me, okay? Even lanterns flicker when the wind picks up. Drink a glass of water, rest your shoulders, and remember you don't have to carry everything at once. Director's orders—today is strictly for taking care of the living!",
       emotion: 'sad',
@@ -277,7 +278,7 @@ export function generateInstantHuTaoReply(userText: string): {
     };
   }
 
-  if (/\b(time|date|today)\b/.test(q)) {
+  if (/\b(time|date|today)\b/.test(q.replace(/\bup[\s-]+to[\s-]+date\b/g, ''))) {
     const now = new Date();
     return {
       text: `Let me peek at my parlor pocket watch! Right now it's ${now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} on ${now.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}. Plenty of time left to make today memorable!`,
