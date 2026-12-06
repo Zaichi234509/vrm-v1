@@ -78,6 +78,9 @@ export function detectRequestedGesture(text: string): HuTaoGesture | null {
   if (/\b(cheer\s+me\s+up|do\s+a\s+cheer|celebrate|victory\s+pose)\b/.test(lower)) {
     return hasEmotionalDistress(lower) ? null : 'cheer';
   }
+  const deniesMovement = /\b(?:do not|don't|dont|never|please don't)\s+(?:shake|point)\b/.test(lower);
+  if (!deniesMovement && /\bshake\s+(?:your|the)\s+head\b/.test(lower)) return 'shake';
+  if (!deniesMovement && /^(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?point(?:\s+(?:at|to|toward|over|there|forward|ahead)\b[^.!?]*)?\s*[.!?]*$/.test(lower)) return 'point';
   if (/\b(?:can|could|would|will)\s+you\s+(?:please\s+)?wave\b/.test(lower)) return 'wave';
   if (/\b(walk\s+in\s+place|take\s+a\s+(?:little\s+)?walk|go\s+for\s+a\s+walk|show\s+me\s+(?:a\s+)?walk|give\s+me\s+a\s+(?:little\s+)?walk|do\s+(?:a\s+)?walk|walk\s+for\s+me|stroll)\b/.test(lower)) {
     return 'walk';

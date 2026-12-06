@@ -10,6 +10,8 @@ export type HuTaoGesture =
   | 'idle'
   | 'wave'
   | 'nod'
+  | 'shake'
+  | 'point'
   | 'spooky'
   | 'bow'
   | 'think'
