@@ -27,7 +27,7 @@ import { ApiSettingsModal } from './components/ApiSettingsModal';
 import { HarnessLabModal } from './components/HarnessLabModal';
 import { useMediaQuery } from './hooks/useMediaQuery';
 import { aiEngine } from './lib/localAiEngine';
-import { detectRequestedGesture, QUICK_PROMPTS } from './lib/hutaoPersona';
+import { detectRequestedGesture, QUICK_PROMPTS, resolveDanceResponseGesture } from './lib/hutaoPersona';
 import { resetHarnessMemory, type HarnessMemory } from './lib/harness';
 import type {
   AIProviderSettings,
@@ -249,7 +249,7 @@ export default function App() {
                   ...m,
                   content: result.finalText,
                   emotion: result.emotion,
-                  gesture: requestedGesture ?? result.gesture,
+                  gesture: requestedGesture ?? resolveDanceResponseGesture(trimmed, result.gesture),
                   providerUsed: result.providerLabel,
                   streaming: false,
                 }
@@ -257,7 +257,7 @@ export default function App() {
           )
         );
 
-        triggerGesture(requestedGesture ?? result.gesture, result.emotion);
+        triggerGesture(requestedGesture ?? resolveDanceResponseGesture(trimmed, result.gesture), result.emotion);
         pulseTalking(900);
 
         if (result.missingKeyPrompt) {

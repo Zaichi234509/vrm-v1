@@ -27,26 +27,47 @@ export function hasEmotionalDistress(text: string): boolean {
   return EMOTIONAL_DISTRESS_REGEX.test(text);
 }
 
-/**
- * A mention of a dance name is not automatically a request for it.
- * "The samba is a Brazilian dance style" describes; "Do your samba!" asks.
- */
-const DESCRIPTIVE_REGEX =
-  /\b(is|are|was|were|means|meaning|origin|originated|history|style|came from|about|explain|what's|whats)\b/i;
-const REQUEST_CUE_REGEX =
-  /\b(do|show|play|give|perform|let'?s|let us|please|teach|try|watch|i want to see|can you|could you|would you)\b/i;
+/** Dance topics and physical requests are separate: mentioning a style is not a cue to move. */
+export function classifyDanceRequest(text: string): 'none' | 'topic' | 'description' | 'performance' {
+  const q = text.toLowerCase();
+  const topic = /\b(dance|dances|dancing|dancer|samba|salsa|latin\s+dance|arm[\s-]*wave)\b/.test(q);
+  if (!topic) return 'none';
 
-function isDescriptiveNotRequest(lower: string): boolean {
-  return DESCRIPTIVE_REGEX.test(lower) && !REQUEST_CUE_REGEX.test(lower);
+  // Direct demonstrations take priority even if the message includes descriptive words.
+  if (/\b(?:do not|don't|dont|never|no)\s+(?:perform|do|dance|show)\b/.test(q)) return 'topic';
+  const demonstration = /\b(show|demonstrate)\b(?:(?!\bwhat\b)[^.!?]){0,80}\b(dance|dances|dancing|samba|salsa|moves|arm[\s-]*wave)\b/.test(q);
+  const action = /\b(do|perform|give|try|play)\b(?:(?!\b(?:while|discuss|talk|explain|describe|not|never|know)\b)[^.!?]){0,80}\b(dance|samba|salsa|arm[\s-]*wave)\b/.test(q)
+    || /\b(?:let'?s|let us)\s+dance\b/.test(q)
+    || /(?:^|[.!?]\s*|\b(?:please|you|to)\s+)dance\b(?:\s+(?:for|with|together|now|please))?/.test(q)
+    || /\bhow about\s+(?:a\s+)?dance\b/.test(q)
+    || /\bi want (?:to see |to do |the |a )?(?:latin\s+dance|samba)\b/.test(q);
+  // "how you would perform" describes a hypothetical, not a command.
+  const hypothetical = /\bwould\s+(?:you\s+)?(?:perform|dance)\b/.test(q)
+    || /\b(?:describe|explain|tell me|walk me through|what|how)\b/.test(q);
+  if (demonstration || (action && (!hypothetical || /\bhow about\s+(?:a\s+)?dance\b/.test(q) || /\bthen\s+(?:perform|do|dance)\b/.test(q)))) return 'performance';
+  if (/\b(describe|explain|tell me how|walk me through|what|how)\b/.test(q)
+      && /\b(your|would)\b/.test(q)
+      && /\b(routine|moves|performance|perform|dance)\b/.test(q)) return 'description';
+  return 'topic';
+}
+
+/** Prevent the reply parser's broad dance cues from animating a discussion of dance. */
+export function resolveDanceResponseGesture(text: string, gesture: HuTaoGesture): HuTaoGesture {
+  const intent = classifyDanceRequest(text);
+  return (intent === 'topic' || intent === 'description') &&
+    (gesture === 'dance' || gesture === 'samba' || gesture === 'wave-dance') ? 'nod' : gesture;
 }
 
 /** Detect direct requests for the extra stage performances, even if an AI reply omits their name. */
 export function detectRequestedGesture(text: string): HuTaoGesture | null {
   const lower = text.toLowerCase();
-  const descriptive = isDescriptiveNotRequest(lower);
+  const danceIntent = classifyDanceRequest(lower);
 
-  if (/\bwave[\s-]*dance\b|\barm[\s-]*wave\b/.test(lower)) return 'wave-dance';
-  if (/\b(samba|latin\s+dance)\b/.test(lower) && !descriptive) return 'samba';
+  if (danceIntent === 'performance') {
+    if (/\bwave[\s-]*dance\b|\barm[\s-]*wave\b/.test(lower)) return 'wave-dance';
+    if (/\b(samba|latin\s+dance)\b/.test(lower)) return 'samba';
+    return 'dance';
+  }
   if (/\b(bashful|shy|embarrassed|embarrassing|blush(ing)?|flustered)\b/.test(lower)) {
     return 'bashful';
   }
@@ -152,6 +173,14 @@ export function generateInstantHuTaoReply(userText: string): {
   const q = userText.trim().toLowerCase();
   const requestedGesture = detectRequestedGesture(q);
 
+  if (classifyDanceRequest(q) === 'description') {
+    return {
+      text: 'Oya, my dance routine? I would start with a playful step, add a little turn, and finish with a flourish! What kind of mood would you like for it?',
+      emotion: 'playful',
+      gesture: 'nod',
+    };
+  }
+
   if (requestedGesture === 'wave-dance') {
     return {
       text: 'Watch the wave travel from one sleeve to the other—left, right, left! Hehe, even the plum blossoms are keeping time.',
@@ -235,8 +264,8 @@ export function generateInstantHuTaoReply(userText: string): {
     };
   }
 
-  // Match singing and dance prefixes without finding "sing" inside "using".
-  if (/\b(dance|hilichurl|sing|groove)/.test(q)) {
+  // Keep the existing singing/groove reply without finding "sing" inside "using".
+  if (requestedGesture === 'dance' || (classifyDanceRequest(q) === 'none' && /\b(hilichurl|sing|groove)/.test(q))) {
     return {
       text: 'Silly-churl, billy-churl, silly-billy hilichurl~! ♪ Hehe, watch my footwork! Nothing gets the spirits in a good mood faster than a little Wangsheng parlor dance!',
       emotion: 'happy',

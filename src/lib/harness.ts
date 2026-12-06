@@ -19,7 +19,7 @@
  */
 
 import type { HuTaoGesture } from '../types';
-import { HUTAO_SYSTEM_PROMPT, detectRequestedGesture, hasEmotionalDistress } from './hutaoPersona';
+import { HUTAO_SYSTEM_PROMPT, classifyDanceRequest, detectRequestedGesture, hasEmotionalDistress } from './hutaoPersona';
 
 /* ------------------------------------------------------------------ */
 /* Harness components (the eight editable surfaces Harness² describes) */
@@ -575,7 +575,9 @@ export function inferIntentFamily(text: string): IntentFamily {
   // (`hasEmotionalDistress`) so gesture detection and intent routing never disagree.
   if (hasEmotionalDistress(q) && !explicitLore) return 'care';
 
-  if (detectRequestedGesture(q) || /\b(dance|sing|twirl|pose|perform|cheer|catwalk|samba|walk)\b/.test(q)) {
+  const danceIntent = classifyDanceRequest(q);
+  if (danceIntent === 'performance' || danceIntent === 'description' || detectRequestedGesture(q) ||
+      (danceIntent === 'none' && /\b(sing|twirl|pose|perform|cheer|catwalk|walk)\b/.test(q))) {
     return 'performance';
   }
   if (
