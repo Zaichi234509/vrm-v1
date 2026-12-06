@@ -36,3 +36,16 @@ describe('additional character gestures', () => {
     expect(c.state(10).type).toBe('idle');
   });
 });
+
+describe('named gesture priorities', () => {
+  it('preserves explicit moves over context and provider moves, then accepts them after expiry', async () => {
+    const { GESTURE_PRIORITY } = await import('../vrmGestureController');
+    const c = new VrmGestureController();
+    c.start('nod', 0, GESTURE_PRIORITY.context);
+    expect(c.start('wave', 0.2, GESTURE_PRIORITY.provider)).toBe(false);
+    expect(c.start('cheer', 0.3, GESTURE_PRIORITY.user)).toBe(true);
+    expect(c.start('think', 0.4, GESTURE_PRIORITY.context)).toBe(false);
+    expect(c.state(0.4).type).toBe('cheer');
+    expect(c.start('dance', 4, GESTURE_PRIORITY.provider)).toBe(true);
+  });
+});

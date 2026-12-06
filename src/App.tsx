@@ -28,6 +28,7 @@ import { HarnessLabModal } from './components/HarnessLabModal';
 import { useMediaQuery } from './hooks/useMediaQuery';
 import { aiEngine } from './lib/localAiEngine';
 import { createBrowserVoiceController, type VoiceController } from './lib/voice/voiceController';
+import { GESTURE_PRIORITY } from './lib/vrm/vrmGestureController';
 import { detectRequestedGesture, QUICK_PROMPTS, resolveDanceResponseGesture } from './lib/hutaoPersona';
 import { resetHarnessMemory, type HarnessMemory } from './lib/harness';
 import type {
@@ -124,10 +125,13 @@ export default function App() {
   const voiceRef = useRef<VoiceController | null>(null);
   const voiceEnabledRef = useRef(false);
   const mountedRef = useRef(false);
+  const activeRequestRef = useRef<{ controller: AbortController; userId: string; assistantId: string } | null>(null);
+  const messageSequenceRef = useRef(0);
 
   const [emotion, setEmotion] = useState<HuTaoEmotion>('playful');
   const [gesture, setGesture] = useState<HuTaoGesture>('wave');
   const [gestureTrigger, setGestureTrigger] = useState<number>(1);
+  const [gesturePriority, setGesturePriority] = useState<number>(GESTURE_PRIORITY.context);
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('upper');
   const [elevationOffset, setElevationOffset] = useState<number>(0.08);
 
@@ -157,6 +161,8 @@ export default function App() {
     setVoiceAvailable(voice.available);
     return () => {
       mountedRef.current = false;
+      activeRequestRef.current?.controller.abort();
+      activeRequestRef.current = null;
       voice.dispose();
       voiceRef.current = null;
       if (talkHoldTimerRef.current) window.clearTimeout(talkHoldTimerRef.current);
@@ -184,7 +190,8 @@ export default function App() {
     return () => window.removeEventListener('keydown', closeOnEscape);
   }, [showMoreMoves]);
 
-  const triggerGesture = useCallback((nextGesture: HuTaoGesture, nextEmotion?: HuTaoEmotion) => {
+  const triggerGesture = useCallback((nextGesture: HuTaoGesture, nextEmotion?: HuTaoEmotion, priority: number = GESTURE_PRIORITY.context) => {
+    setGesturePriority(priority);
     if (nextEmotion) setEmotion(nextEmotion);
     setGesture(nextGesture);
     setGestureTrigger((n) => n + 1);
@@ -220,7 +227,7 @@ export default function App() {
   const sendMessage = useCallback(
     async (rawText: string) => {
       const trimmed = rawText.trim();
-      if (!trimmed || isGenerating) return;
+      if (!trimmed || isGenerating || activeRequestRef.current) return;
       const requestedGesture = detectRequestedGesture(trimmed);
       voiceRef.current?.stop();
       if (talkHoldTimerRef.current) window.clearTimeout(talkHoldTimerRef.current);
@@ -231,14 +238,17 @@ export default function App() {
         setMobileSheetMode('split');
       }
 
+      const sequence = ++messageSequenceRef.current;
       const userMsg: ChatMessage = {
-        id: `user-${Date.now()}`,
+        id: `user-${Date.now()}-${sequence}`,
         role: 'user',
         content: trimmed,
         timestamp: Date.now(),
       };
 
-      const assistantId = `assistant-${Date.now() + 1}`;
+      const assistantId = `assistant-${Date.now()}-${sequence}`;
+      const request = { controller: new AbortController(), userId: userMsg.id, assistantId };
+      activeRequestRef.current = request;
       const placeholderAssistant: ChatMessage = {
         id: assistantId,
         role: 'assistant',
@@ -249,7 +259,7 @@ export default function App() {
 
       setInput('');
       setIsGenerating(true);
-      triggerGesture('think', 'neutral');
+      triggerGesture('think', 'neutral', GESTURE_PRIORITY.thinking);
 
       const historySnapshot = [...messages];
       setMessages((prev) => [...prev, userMsg, placeholderAssistant]);
@@ -259,18 +269,19 @@ export default function App() {
           historySnapshot,
           trimmed,
           (partialCleanText) => {
-            if (!mountedRef.current) return;
+            if (!mountedRef.current || activeRequestRef.current !== request || request.controller.signal.aborted) return;
             if (!voiceEnabledRef.current) setIsTalking(true);
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === assistantId ? { ...m, content: partialCleanText, streaming: true } : m
               )
             );
-          }
+          },
+          request.controller.signal
         );
 
-        if (!mountedRef.current) return;
-        const responseGesture = result.missingKeyPrompt ? 'think' :
+        if (!mountedRef.current || activeRequestRef.current !== request || request.controller.signal.aborted) return;
+        const responseGesture = (result.missingKeyPrompt || result.providerFailure) ? 'think' :
           requestedGesture ?? resolveDanceResponseGesture(trimmed, result.gesture);
         setMessages((prev) =>
           prev.map((m) =>
@@ -287,7 +298,7 @@ export default function App() {
           )
         );
 
-        triggerGesture(responseGesture, result.emotion);
+        triggerGesture(responseGesture, result.emotion, requestedGesture && !result.missingKeyPrompt && !result.providerFailure ? GESTURE_PRIORITY.user : GESTURE_PRIORITY.provider);
         if (voiceEnabledRef.current && !result.missingKeyPrompt) {
           voiceRef.current?.speak(assistantId, result.finalText);
         } else if (!result.missingKeyPrompt) {
@@ -300,7 +311,7 @@ export default function App() {
           setShowApiModal(true);
         }
       } catch (err) {
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || activeRequestRef.current !== request || request.controller.signal.aborted) return;
         console.error('Chat error:', err);
         setMessages((prev) =>
           prev.map((m) =>
@@ -317,11 +328,28 @@ export default function App() {
         setEmotion('surprised');
         setIsTalking(false);
       } finally {
-        if (mountedRef.current) setIsGenerating(false);
+        if (mountedRef.current && activeRequestRef.current === request) {
+          activeRequestRef.current = null;
+          setIsGenerating(false);
+        }
       }
     },
     [isDesktop, isGenerating, messages, mobileSheetMode, pulseTalking, triggerGesture]
   );
+
+  const stopGenerating = useCallback(() => {
+    const request = activeRequestRef.current;
+    if (!request) return;
+    activeRequestRef.current = null;
+    request.controller.abort();
+    voiceRef.current?.stop();
+    if (talkHoldTimerRef.current) window.clearTimeout(talkHoldTimerRef.current);
+    setMessages((prev) => prev.filter((m) => m.id !== request.assistantId)
+      .map((m) => m.id === request.userId ? { ...m, cancelled: true } : m));
+    setIsTalking(false);
+    setIsGenerating(false);
+    triggerGesture('idle', 'neutral', GESTURE_PRIORITY.idle);
+  }, [triggerGesture]);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -495,6 +523,7 @@ export default function App() {
               emotion={emotion}
               gesture={gesture}
               gestureTrigger={gestureTrigger}
+              gesturePriority={gesturePriority}
               isTalking={voiceEnabled ? voiceSpeaking : isTalking}
               animationsEnabled={animationsEnabled}
               isThinking={isGenerating && !isTalking}
@@ -696,7 +725,7 @@ export default function App() {
                           type="button"
                           title={`Play ${act.label} motion`}
                           onClick={() => {
-                            triggerGesture(act.id, act.emo);
+                            triggerGesture(act.id, act.emo, GESTURE_PRIORITY.user);
                             setShowMoreMoves(false);
                           }}
                           className="flex min-h-[34px] shrink-0 items-center gap-1 rounded-xl px-2.5 py-1 text-xs font-medium text-stone-200 transition hover:bg-rose-500/25 hover:text-amber-100 active:scale-95 sm:min-h-[32px]"
@@ -758,7 +787,7 @@ export default function App() {
                             key={act.id}
                             type="button"
                             onClick={() => {
-                              triggerGesture(act.id, act.emo);
+                              triggerGesture(act.id, act.emo, GESTURE_PRIORITY.user);
                               setShowMoreMoves(false);
                             }}
                             className="flex min-h-[42px] items-center gap-2 rounded-xl border border-white/[0.07] bg-white/[0.035] px-2.5 py-2 text-left text-xs font-medium text-stone-200 transition hover:border-amber-400/30 hover:bg-rose-500/15 hover:text-amber-100 active:scale-[0.98]"
@@ -1026,6 +1055,7 @@ export default function App() {
                         {msg.content ? (
                           <p className="whitespace-pre-wrap break-words">
                             {msg.content}
+                            {msg.cancelled && <span className="ml-2 text-xs opacity-75">(Generation stopped)</span>}
                             {msg.streaming && <span className="stream-caret" aria-hidden />}
                           </p>
                         ) : (
@@ -1102,6 +1132,8 @@ export default function App() {
                     enterKeyHint="send"
                     className="w-full bg-transparent py-1.5 text-base text-stone-100 placeholder-stone-500 focus:outline-none disabled:opacity-60 sm:text-sm"
                   />
+                  {isGenerating && <button type="button" onClick={stopGenerating} aria-label="Stop generating"
+                    className="min-h-[36px] shrink-0 rounded-xl border border-rose-400/40 px-2 text-xs text-rose-100">Stop generating</button>}
                   <button
                     type="submit"
                     disabled={!input.trim() || isGenerating}
