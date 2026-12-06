@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { installMemoryStorage, type MemoryStorage } from './memoryStorage';
 import {
   composeHarnessPrompt,
   EMPTY_HARNESS_MEMORY,
@@ -11,46 +12,14 @@ import {
 } from '../harness';
 
 /* ------------------------------------------------------------------ */
-/* A tiny in-memory localStorage so tests never touch a real browser.  */
+/* Shared in-memory localStorage so tests never touch a real browser.  */
+/* (Same helper is used by harnessLoop.test.ts.)                       */
 /* ------------------------------------------------------------------ */
-
-class MemoryStorage {
-  private store = new Map<string, string>();
-  /** When set, writes throw — simulates Safari private mode / a full quota. */
-  failWrites = false;
-
-  getItem(key: string): string | null {
-    return this.store.has(key) ? (this.store.get(key) as string) : null;
-  }
-
-  setItem(key: string, value: string): void {
-    if (this.failWrites) throw new Error('QuotaExceededError');
-    this.store.set(key, String(value));
-  }
-
-  removeItem(key: string): void {
-    this.store.delete(key);
-  }
-
-  clear(): void {
-    this.store.clear();
-  }
-
-  key(index: number): string | null {
-    return [...this.store.keys()][index] ?? null;
-  }
-
-  get length(): number {
-    return this.store.size;
-  }
-}
 
 let storage: MemoryStorage;
 
 beforeEach(() => {
-  storage = new MemoryStorage();
-  (globalThis as unknown as { localStorage: Storage }).localStorage =
-    storage as unknown as Storage;
+  storage = installMemoryStorage();
 });
 
 afterEach(() => {

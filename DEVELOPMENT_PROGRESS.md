@@ -133,6 +133,72 @@ now get care mode instead of a greeting; "cheer me up" no longer triggers a danc
 lore questions about Hu Tao work again. Genuine requests ("Do a cheer!", "Do your samba!",
 "Let's celebrate!") are unchanged and pinned by tests.
 
+
+### 2026-12-06 — Phase 13.3: `runHarnessLoop()` tests + two verified bug fixes
+
+**What.** Added deterministic unit tests for the Harness² orchestration in
+`src/lib/harness.ts`, and fixed the two genuine bugs they exposed.
+
+**New test file.** `src/lib/__tests__/harnessLoop.test.ts` — 21 tests grouped by behaviour,
+covering Tests A–F from the task brief.
+
+**New shared helper.** `src/lib/__tests__/memoryStorage.ts` — the in-memory `localStorage`
+mock previously inlined in `harness.test.ts`, now exported as `MemoryStorage` +
+`installMemoryStorage()`. `harness.test.ts` imports it; **no existing tests were removed or
+weakened** (still 47 + 50 passing).
+
+**The fake model.** `makeGenerator()` returns a `generate(systemPrompt, userPrompt)` that
+decides good-vs-bad from two real signals: whether the **system prompt** contains a patch's
+instruction (which is exactly how `composeHarnessPrompt` injects lessons), and which **task**
+is being answered (from the user prompt). Good replies are shaped per intent family so
+family-specific checks (`care-tone`, `lore-grounded`, `stage-cooperation`) can genuinely pass.
+No network, no credentials, no randomness, no VRM.
+
+| Test group | Verifies |
+| --- | --- |
+| A | one probe per task, results keyed to their task, baseline rate, event stream, no patch accepted without improvement |
+| B | scoreless patch → `rejected`, no lesson written, pre-existing lessons preserved |
+| C | measurable gain → exactly one lesson with correct label/component/evidence/gain, composed rate above baseline, persisted, appended not replaced |
+| D | learned label is not re-proposed, not duplicated, and baseline starts higher on run 2 |
+| E | cancel before start / during baseline / during compose / **mid-probe** → `ok:false`, `"Run cancelled."`, nothing saved |
+| F | 3 consecutive errors abort with the provider message after exactly 3 calls; one isolated error is tolerated |
+| + | the harness on/off switch is preserved by a tuning run |
+
+**Bug 1 (fixed) — cancellation could reject the promise instead of returning.**
+`runTask()` throws `Error('aborted')` when `shouldAbort()` is true. The baseline and compose
+loops caught it, but the **probe loop did not**, so cancelling while a candidate was being
+tested escaped `runHarnessLoop` as an unhandled rejection — the Lab modal would show a spinner
+error instead of "Run stopped". Reproduced (`Error: aborted` at `runTask`), then fixed by
+wrapping the candidate loop in `try/catch` and returning a shared `cancelled` result; `break`
+→ `return cancelled` at both abort checks. Regression test: *"returns Cancelled instead of
+rejecting when aborted mid-probe"*.
+
+**Bug 2 (fixed) — a tuning run forced the user's lessons back on.**
+`composedMemory` hardcoded `enabled: true`, so anyone who had switched learned rules **off**
+had them silently turned back on (and persisted) after running a tune pass. Now it inherits
+`baseMemory.enabled`. Regression tests: *"keeps lessons disabled…"* and *"leaves the switch on…"*.
+
+**Bug 3 (fixed, minor) — inconsistent error handling in the reported baseline.**
+The loop already excluded errored tasks from a candidate's before/after rate, but
+`summary.baseline`, `summary.composed` and the emitted "Baseline pass rate" message averaged
+over them, so a transient 502 could depress the headline score below what the loop actually
+measured. All three now filter `!r.error`.
+
+**Deliberately NOT changed — scoring.** A vacuous reply ("some words, no tag") still scores
+3/4 on tasks whose checks are all *absence* checks (`no-stage-leak`, `no-roleplay-asterisk`,
+`no-meta`, `care-tone` — the last passes vacuously too). That lets a chatty-but-empty answer
+beat a silent one. It is a real weakness in `PATCH_CATALOG` targeting, but altering the
+scoring rules would change the product's measurement model, which the brief forbids. Documented
+in §5 and pinned by a test that asserts the current behaviour.
+
+**Behaviour change for users:** none in chat. The Lab now stops cleanly on cancel, and no
+longer overrides your lesson toggle.
+
+**Verification.** `npm run test` → **119/119 pass** (3 files, ~1.2 s).
+`./node_modules/.bin/tsc --noEmit` → clean. `npm run build` → success (11.15 s, same
+pre-existing chunk warning). An end-to-end script separately confirmed the mid-probe cancel
+fix, the preserved toggle, and the error-excluding baseline.
+
 ---
 
 ## 4. Current implementation status
@@ -145,7 +211,7 @@ lore questions about Hu Tao work again. Genuine requests ("Do a cheer!", "Do you
 | Auto-fallback chain | Working | Selected provider → Pollinations → offline persona |
 | In-browser WebGPU/WASM | Partially verified | Code paths exist and build; large model downloads not exercised in this environment |
 | Harness² Lab | Working | Loop verified headless; a live-provider pass still needs manual testing |
-| Automated tests | Working | Vitest 3.2.7, 97 tests across 2 files (`npm run test`) |
+| Automated tests | Working | Vitest 3.2.7, 119 tests across 3 files (`npm run test`) |
 | Development documentation | Added 2026-12-06 | This file |
 
 ---
@@ -166,7 +232,14 @@ lore questions about Hu Tao work again. Genuine requests ("Do a cheer!", "Do you
 7. **`detectRequestedGesture` is deliberately literal.** "I like to walk to work" still returns
    `walk`, because the rule matches the phrase, not the intent. Only dance *topic* sentences
    are filtered (via `DESCRIPTIVE_REGEX`). Tests pin the current behaviour.
-8. **Distress vocabulary is a fixed list.** `EMOTIONAL_DISTRESS_REGEX` covers common phrasings;
+8. **Harness scoring favours silence.** On tasks whose checks are all absence checks, a
+   vacuous reply scores 3/4 while an empty reply scores 0 — so "said something irrelevant"
+   beats "said nothing". Affects candidate acceptance, not live chat. See Phase 13.3.
+9. **Lessons can only be learned while enabled.** `composeHarnessPrompt` ignores lessons when
+   the switch is off, so the loop measures no gain and accepts nothing — even though the
+   harness keeps the user's choice. That is honest but means "learn now, apply later" isn't
+   supported.
+10. **Distress vocabulary is a fixed list.** `EMOTIONAL_DISTRESS_REGEX` covers common phrasings;
    unusual wording ("my cat died") still routes to greeting. Prefer extending that one regex.
 
 ---
@@ -174,8 +247,11 @@ lore questions about Hu Tao work again. Genuine requests ("Do a cheer!", "Do you
 ## 6. Pending tasks (backlog, unprioritised)
 
 - [x] ~~Add a test runner (Vitest)…~~ **Done 2026-12-06.**
+- [x] ~~Tests for `runHarnessLoop` with a fake `generate`~~ **Done 2026-12-06 (21 tests).**
 - [ ] Add tests for `generateInstantHuTaoReply` branches not yet covered (only 4 of its ~14
-      branches are asserted), and for `runHarnessLoop` with a fake `generate` function.
+      branches are asserted).
+- [ ] Fix the absence-check scoring weakness (e.g. require a minimum reply length before
+      crediting `no-*` checks) — needs a product decision, since it changes measured scores.
 - [ ] Manually verify a live Harness² run on Pollinations end-to-end (UI → provider → lessons).
 - [ ] Code-split the vendor chunk in `vite.config.ts` (`manualChunks`).
 - [ ] Verify the WebGPU and WASM paths on a real GPU device and a low-end device.
@@ -201,12 +277,12 @@ lore questions about Hu Tao work again. Genuine requests ("Do a cheer!", "Do you
 
 ## 8. How to continue
 
-**Recommended next task (updated 2026-12-06):** test `runHarnessLoop` in `src/lib/harness.ts`
-with an injected fake `generate` function — it already takes one, so a full Propose → Probe →
-Compose pass can be asserted deterministically in ~50 ms, including "rejected patches leave
-no lesson behind" and "a second run does not re-propose learned patches". That is the last
-large piece of untested business logic. Also raise `generateInstantHuTaoReply` coverage
-(only 4 of ~14 branches are asserted today).
+**Recommended next task (updated 2026-12-06, after Phase 13.3):** decide the scoring question
+in §5 item 8 and then add a minimum-substance guard to `evaluateReply` (e.g. `no-*` checks only
+count for replies with ≥ 4 words). It is the last known correctness gap in the loop, it changes
+measured scores so it deserves a product decision, and the existing 21 loop tests already cover
+the surrounding behaviour. Separately, raise `generateInstantHuTaoReply` coverage from 4 of
+~14 branches.
 
 **Before any UI work:** run `npm run build` to confirm the tree is green.
 

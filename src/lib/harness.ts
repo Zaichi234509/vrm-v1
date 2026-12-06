@@ -723,7 +723,7 @@ export async function runHarnessLoop(options: HarnessRunOptions): Promise<Harnes
     }
     emit({
       phase: 'baseline',
-      message: `Baseline pass rate ${Math.round(rateOf(baseline) * 100)}%`,
+      message: `Baseline pass rate ${Math.round(rateOf(baseline.filter((r) => !r.error)) * 100)}%`,
       done: suite.length,
       total: suite.length,
       passRate: rateOf(baseline),
@@ -792,70 +792,86 @@ export async function runHarnessLoop(options: HarnessRunOptions): Promise<Harnes
   const rejected: string[] = [];
   const before = new Map<string, number>();
 
-  for (let i = 0; i < candidates.length; i += 1) {
-    if (aborted()) break;
-    const { patch } = candidates[i];
+  const cancelled: HarnessRunResult = {
+    ok: false,
+    error: 'Run cancelled.',
+    memory: baseMemory,
+    summary: null,
+  };
 
-    const targets = suite.filter(
-      (task) =>
-        patchApplies(patch, task.family) && task.checks.some((c) => patch.fixes.includes(c))
-    );
-    if (targets.length === 0) continue;
+  try {
+    for (let i = 0; i < candidates.length; i += 1) {
+      if (aborted()) return cancelled;
+      const { patch } = candidates[i];
 
-    const targetIds = new Set(targets.map((t) => t.id));
-    const baselineOnTargets = baseline.filter((r) => targetIds.has(r.taskId) && !r.error);
-    if (baselineOnTargets.length === 0) continue;
-    const beforeRate = rateOf(baselineOnTargets);
+      const targets = suite.filter(
+        (task) =>
+          patchApplies(patch, task.family) && task.checks.some((c) => patch.fixes.includes(c))
+      );
+      if (targets.length === 0) continue;
 
-    const trialMemory: HarnessMemory = {
-      ...baseMemory,
-      lessons: [...lessons, toLesson(patch, patch.fixes, 0)],
-    };
+      const targetIds = new Set(targets.map((t) => t.id));
+      const baselineOnTargets = baseline.filter((r) => targetIds.has(r.taskId) && !r.error);
+      if (baselineOnTargets.length === 0) continue;
+      const beforeRate = rateOf(baselineOnTargets);
 
-    const trialResults: ProbeResult[] = [];
-    for (let j = 0; j < targets.length; j += 1) {
-      if (aborted()) break;
-      emit({
-        phase: 'probe',
-        message: `Testing "${patch.label}" on ${targets[j].id} (${j + 1}/${targets.length})`,
-        done: i,
-        total: candidates.length,
-      });
-      trialResults.push(await runTask(targets[j], promptFor(targets[j], trialMemory)));
+      const trialMemory: HarnessMemory = {
+        ...baseMemory,
+        lessons: [...lessons, toLesson(patch, patch.fixes, 0)],
+      };
+
+      const trialResults: ProbeResult[] = [];
+      for (let j = 0; j < targets.length; j += 1) {
+        if (aborted()) return cancelled;
+        emit({
+          phase: 'probe',
+          message: `Testing "${patch.label}" on ${targets[j].id} (${j + 1}/${targets.length})`,
+          done: i,
+          total: candidates.length,
+        });
+        trialResults.push(await runTask(targets[j], promptFor(targets[j], trialMemory)));
+      }
+
+      const measured = trialResults.filter((r) => !r.error);
+      const afterRate = measured.length > 0 ? rateOf(measured) : beforeRate;
+      const gain = afterRate - beforeRate;
+      before.set(patch.id, beforeRate);
+
+      if (gain > 0.001) {
+        lessons.push(toLesson(patch, patch.fixes, gain));
+        accepted.push(`${patch.label} (+${Math.round(gain * 100)} pts)`);
+        emit({
+          phase: 'probe',
+          message: `Kept "${patch.label}" — ${Math.round(beforeRate * 100)}% → ${Math.round(
+            afterRate * 100
+          )}%`,
+          done: i + 1,
+          total: candidates.length,
+          passRate: afterRate,
+        });
+      } else {
+        rejected.push(patch.label);
+        emit({
+          phase: 'probe',
+          message: `Dropped "${patch.label}" — no measurable gain`,
+          done: i + 1,
+          total: candidates.length,
+        });
+      }
     }
-
-    const measured = trialResults.filter((r) => !r.error);
-    const afterRate = measured.length > 0 ? rateOf(measured) : beforeRate;
-    const gain = afterRate - beforeRate;
-    before.set(patch.id, beforeRate);
-
-    if (gain > 0.001) {
-      lessons.push(toLesson(patch, patch.fixes, gain));
-      accepted.push(`${patch.label} (+${Math.round(gain * 100)} pts)`);
-      emit({
-        phase: 'probe',
-        message: `Kept "${patch.label}" — ${Math.round(beforeRate * 100)}% → ${Math.round(
-          afterRate * 100
-        )}%`,
-        done: i + 1,
-        total: candidates.length,
-        passRate: afterRate,
-      });
-    } else {
-      rejected.push(patch.label);
-      emit({
-        phase: 'probe',
-        message: `Dropped "${patch.label}" — no measurable gain`,
-        done: i + 1,
-        total: candidates.length,
-      });
-    }
+  } catch (err) {
+    // A cancellation can land between the abort check and the model call. It must
+    // return a result, never reject, so the Lab modal can show "run stopped".
+    if (err instanceof Error && err.message === 'aborted') return cancelled;
+    throw err;
   }
 
   // 4. COMPOSE — re-probe the whole suite with the kept lessons.
+  // Keep the user's on/off choice. A tuning run measures with the lessons applied
+  // either way, but it must not quietly switch them on for their live chats.
   const composedMemory: HarnessMemory = {
     ...baseMemory,
-    enabled: true,
+    enabled: baseMemory.enabled,
     lessons,
   };
 
@@ -884,8 +900,8 @@ export async function runHarnessLoop(options: HarnessRunOptions): Promise<Harnes
   const summary: HarnessRunSummary = {
     at: Date.now(),
     providerLabel: options.providerLabel,
-    baseline: rateOf(baseline),
-    composed: rateOf(composed),
+    baseline: rateOf(baseline.filter((r) => !r.error)),
+    composed: rateOf(composed.filter((r) => !r.error)),
     tasks: suite.length,
     calls,
     probes: suite.map((task) => ({
