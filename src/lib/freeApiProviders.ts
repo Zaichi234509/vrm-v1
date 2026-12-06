@@ -252,6 +252,7 @@ async function streamOpenAICompatible(opts: {
   url: string;
   apiKey?: string;
   model: string;
+  systemPrompt: string;
   history: SimpleMsg[];
   userPrompt: string;
   extraHeaders?: Record<string, string>;
@@ -266,7 +267,7 @@ async function streamOpenAICompatible(opts: {
   }
 
   const messages = [
-    { role: 'system', content: HUTAO_SYSTEM_PROMPT },
+    { role: 'system', content: opts.systemPrompt },
     ...opts.history,
     { role: 'user', content: opts.userPrompt },
   ];
@@ -312,6 +313,7 @@ async function streamOpenAICompatible(opts: {
 async function streamGeminiFreeApi(opts: {
   apiKey: string;
   model: string;
+  systemPrompt: string;
   history: SimpleMsg[];
   userPrompt: string;
   onUpdate: (rawAcc: string) => void;
@@ -336,7 +338,7 @@ async function streamGeminiFreeApi(opts: {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       systemInstruction: {
-        parts: [{ text: HUTAO_SYSTEM_PROMPT }],
+        parts: [{ text: opts.systemPrompt }],
       },
       contents,
       generationConfig: {
@@ -400,6 +402,7 @@ async function streamGeminiFreeApi(opts: {
  */
 async function streamPuterFreeApi(opts: {
   model: string;
+  systemPrompt: string;
   history: SimpleMsg[];
   userPrompt: string;
   onUpdate: (rawAcc: string) => void;
@@ -408,7 +411,7 @@ async function streamPuterFreeApi(opts: {
   const puter = mod.puter ?? mod.default;
 
   const messages = [
-    { role: 'system', content: HUTAO_SYSTEM_PROMPT },
+    { role: 'system', content: opts.systemPrompt },
     ...opts.history,
     { role: 'user', content: opts.userPrompt },
   ];
@@ -436,7 +439,8 @@ export async function callFreeCloudApi(
   settings: AIProviderSettings,
   history: SimpleMsg[],
   userPrompt: string,
-  onRawUpdate: (rawAcc: string) => void
+  onRawUpdate: (rawAcc: string) => void,
+  systemPrompt: string = HUTAO_SYSTEM_PROMPT
 ): Promise<string> {
   const provider = settings.provider;
   const model = settings.modelByProvider[provider];
@@ -447,6 +451,7 @@ export async function callFreeCloudApi(
       return streamOpenAICompatible({
         url: 'https://text.pollinations.ai/openai',
         model: model || 'openai',
+        systemPrompt,
         history,
         userPrompt,
         onUpdate: onRawUpdate,
@@ -456,6 +461,7 @@ export async function callFreeCloudApi(
     case 'puter': {
       return streamPuterFreeApi({
         model: model || 'gpt-4o-mini',
+        systemPrompt,
         history,
         userPrompt,
         onUpdate: onRawUpdate,
@@ -468,6 +474,7 @@ export async function callFreeCloudApi(
         url: 'https://api.groq.com/openai/v1/chat/completions',
         apiKey: key,
         model: model || 'llama-3.3-70b-versatile',
+        systemPrompt,
         history,
         userPrompt,
         onUpdate: onRawUpdate,
@@ -482,6 +489,7 @@ export async function callFreeCloudApi(
       return streamGeminiFreeApi({
         apiKey: key,
         model: model || 'gemini-2.5-flash',
+        systemPrompt,
         history,
         userPrompt,
         onUpdate: onRawUpdate,
@@ -495,6 +503,7 @@ export async function callFreeCloudApi(
         url: 'https://api.cerebras.ai/v1/chat/completions',
         apiKey: key,
         model: model || 'llama-3.3-70b',
+        systemPrompt,
         history,
         userPrompt,
         onUpdate: onRawUpdate,
@@ -514,6 +523,7 @@ export async function callFreeCloudApi(
           'HTTP-Referer': window.location.origin,
           'X-Title': 'Hu Tao 3D VRM Assistant',
         },
+        systemPrompt,
         history,
         userPrompt,
         onUpdate: onRawUpdate,
@@ -529,6 +539,7 @@ export async function callFreeCloudApi(
         url: 'https://api.mistral.ai/v1/chat/completions',
         apiKey: key,
         model: model || 'mistral-small-latest',
+        systemPrompt,
         history,
         userPrompt,
         onUpdate: onRawUpdate,
@@ -541,6 +552,7 @@ export async function callFreeCloudApi(
         url: 'https://api.z.ai/api/paas/v4/chat/completions',
         apiKey: key,
         model: model || 'glm-4.5-flash',
+        systemPrompt,
         history,
         userPrompt,
         onUpdate: onRawUpdate,
@@ -552,6 +564,7 @@ export async function callFreeCloudApi(
       return streamOpenAICompatible({
         url: `${base}/chat/completions`,
         model: model || 'llama3.2',
+        systemPrompt,
         history,
         userPrompt,
         onUpdate: onRawUpdate,

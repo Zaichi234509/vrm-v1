@@ -1,15 +1,20 @@
 import type { AIProviderSettings, AIStatus, ChatMessage, EngineBackend } from '../types';
-import {
-  HUTAO_SYSTEM_PROMPT,
-  generateInstantHuTaoReply,
-  parseEmotionAndCleanText,
-} from './hutaoPersona';
+import { generateInstantHuTaoReply, parseEmotionAndCleanText } from './hutaoPersona';
 import {
   FREE_API_PROVIDERS,
   callFreeCloudApi,
   loadProviderSettings,
   saveProviderSettings,
 } from './freeApiProviders';
+import {
+  type HarnessEvent,
+  type HarnessMemory,
+  type HarnessRunResult,
+  composeHarnessPrompt,
+  loadHarnessMemory,
+  runHarnessLoop,
+  saveHarnessMemory,
+} from './harness';
 
 export interface WebLLMModelOption {
   id: string;
@@ -47,6 +52,7 @@ export class LocalAIEngine {
 
   private status: AIStatus = this.computeCloudStatus(this.settings);
   private listeners = new Set<StatusListener>();
+  private harness: HarnessMemory = loadHarnessMemory();
 
   private computeCloudStatus(settings: AIProviderSettings): AIStatus {
     const meta =
@@ -84,6 +90,15 @@ export class LocalAIEngine {
 
   getSettings(): AIProviderSettings {
     return this.settings;
+  }
+
+  getHarness(): HarnessMemory {
+    return this.harness;
+  }
+
+  updateHarness(next: HarnessMemory): void {
+    this.harness = next;
+    saveHarnessMemory(next);
   }
 
   async updateSettings(next: AIProviderSettings): Promise<void> {
@@ -300,6 +315,9 @@ export class LocalAIEngine {
     const providerMeta =
       FREE_API_PROVIDERS.find((p) => p.id === this.settings.provider) ?? FREE_API_PROVIDERS[0];
 
+    // Compose the harness for this specific message before any model call.
+    const composed = composeHarnessPrompt(userPrompt, this.harness);
+
     // PATH A: Cloud / Local Server Free AI APIs (Pollinations, Puter, Groq, Gemini, Cerebras, OpenRouter, Mistral, Z.ai, Ollama)
     if (this.settings.provider !== 'webgpu') {
       try {
@@ -310,7 +328,8 @@ export class LocalAIEngine {
           (rawAcc) => {
             const parsed = parseEmotionAndCleanText(rawAcc);
             onChunk(parsed.cleanText, 'cloud-free-api');
-          }
+          },
+          composed.systemPrompt
         );
 
         const finalParsed = parseEmotionAndCleanText(rawOutput);
@@ -349,7 +368,8 @@ export class LocalAIEngine {
               (rawAcc) => {
                 const parsed = parseEmotionAndCleanText(rawAcc);
                 onChunk(parsed.cleanText, 'cloud-free-api');
-              }
+              },
+              composed.systemPrompt
             );
             const parsedBackup = parseEmotionAndCleanText(backupRaw);
             if (parsedBackup.cleanText.trim().length > 0) {
@@ -373,7 +393,7 @@ export class LocalAIEngine {
       }
 
       const llmMessages = [
-        { role: 'system' as const, content: HUTAO_SYSTEM_PROMPT },
+        { role: 'system' as const, content: composed.systemPrompt },
         ...recentHistory,
         { role: 'user' as const, content: userPrompt },
       ];
@@ -460,6 +480,77 @@ export class LocalAIEngine {
       backend: 'built-in',
       providerLabel: 'Built-in Offline Persona',
     };
+  }
+
+  /**
+   * One non-streaming completion with an explicit system prompt. This is the probe
+   * primitive for the Harness² loop: the harness is a parameter, never a global.
+   */
+  async probeCompletion(systemPrompt: string, userPrompt: string): Promise<string> {
+    if (this.settings.provider !== 'webgpu') {
+      return callFreeCloudApi(this.settings, [], userPrompt, () => {}, systemPrompt);
+    }
+
+    if (this.status.state === 'idle') {
+      void this.initializeWebGPU(this.settings.modelByProvider.webgpu).catch(() => {});
+    }
+
+    const messages = [
+      { role: 'system' as const, content: systemPrompt },
+      { role: 'user' as const, content: userPrompt },
+    ];
+
+    if (this.webllmEngine && this.status.backend === 'webgpu-webllm') {
+      const completion = await this.webllmEngine.chat.completions.create({
+        messages,
+        temperature: 0.7,
+        top_p: 0.9,
+        max_tokens: 220,
+      });
+      return (completion as { choices: { message: { content: string | null } }[] }).choices?.[0]
+        ?.message?.content ?? '';
+    }
+
+    if (this.wasmWorker && this.wasmReady) {
+      return new Promise<string>((resolve, reject) => {
+        const reqId = Math.random().toString(36).slice(2);
+        const worker = this.wasmWorker!;
+        const onMsg = (e: MessageEvent) => {
+          if (e.data?.id !== reqId) return;
+          worker.removeEventListener('message', onMsg);
+          if (e.data.type === 'result') resolve(e.data.text);
+          else reject(new Error(e.data.error || 'WASM inference failed'));
+        };
+        worker.addEventListener('message', onMsg);
+        worker.postMessage({ type: 'generate', id: reqId, messages });
+      });
+    }
+
+    const instant = generateInstantHuTaoReply(userPrompt);
+    return `[${instant.emotion}] ${instant.text}`;
+  }
+
+  /** Run Propose → Probe → Compose against the live provider and persist the lessons. */
+  async tuneHarness(options?: {
+    onEvent?: (event: HarnessEvent) => void;
+    shouldAbort?: () => boolean;
+    maxCandidates?: number;
+  }): Promise<HarnessRunResult> {
+    const meta =
+      FREE_API_PROVIDERS.find((p) => p.id === this.settings.provider) ?? FREE_API_PROVIDERS[0];
+    const result = await runHarnessLoop({
+      generate: (systemPrompt, userPrompt) => this.probeCompletion(systemPrompt, userPrompt),
+      memory: this.harness,
+      providerLabel:
+        this.settings.provider === 'webgpu' ? this.status.modelLabel : `${meta.name}`,
+      onEvent: options?.onEvent,
+      shouldAbort: options?.shouldAbort,
+      maxCandidates: options?.maxCandidates,
+    });
+    if (result.ok) {
+      this.harness = result.memory;
+    }
+    return result;
   }
 
   private async typewriterStream(text: string, onUpdate: (partial: string) => void): Promise<void> {
